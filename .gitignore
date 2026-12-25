@@ -30,6 +30,9 @@ yarn-error.log*
 # local settings (persisted workbench preferences)
 /data/
 
+# exported docker image archives
+*.tar
+
 # local verification artifacts
 /.tmp/
 /test-results/

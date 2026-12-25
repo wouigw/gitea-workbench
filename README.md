@@ -65,6 +65,8 @@
 4. 打开 [http://localhost:3000](http://localhost:3000)。若修改了 `.env` 中的 `WORKBENCH_PORT`，请访问 `http://localhost:${WORKBENCH_PORT}`。
 
 > **Docker 网络提示**：若 Gitea 与工作台运行在同一台 Docker 主机的宿主机上，`GITEA_URL` 可填 `http://host.docker.internal:3000`（compose 已配置 `host-gateway`）；若 Gitea 在局域网另一台机器上，直接填其局域网地址，并确认 Gitea 监听地址不是仅 `127.0.0.1`。
+>
+> **数据目录权限说明（NAS / 挂载绝对路径）**：容器初始以 root 启动，由 `docker-entrypoint.sh` 自动修复 `WORKBENCH_DATA_DIR` 属主为 `nextjs`（uid 1001）后降权运行；若宿主机文件系统 ACL 阻止 `chown`，脚本会尝试放宽目录写权限，仍不可写则回退以 root 运行。因此即便在 ZFS / NAS 绝对路径挂载下遇到 `EACCES: permission denied, open '.../.token.key'`，重建/重启容器即可自动恢复；手工修复也可在宿主机执行 `chown -R 1001:1001 <挂载目录>` 后重启容器。
 
 ### 方式二：本地开发
 
@@ -242,7 +244,8 @@ npm run dev
 
 ```text
 .
-├── Dockerfile                  # 多阶段构建，Node 22 Alpine + Next.js standalone，非 root 运行
+├── Dockerfile                  # 多阶段构建，Node 22 Alpine + Next.js standalone，入口修权后降权 nextjs 运行
+├── docker-entrypoint.sh        # 启动时修正挂载数据目录权限并通过 su-exec 降权运行
 ├── docker-compose.yml          # 单服务编排、数据卷挂载、健康检查
 ├── .env.example                # 环境变量示例（仅含占位符）
 ├── next.config.ts              # output: 'standalone'
@@ -323,6 +326,7 @@ npm test           # 运行 node:test 单元测试（通过 tsx --test）
 - **提示 404 / 找不到接口**：最常见原因是 Gitea 地址填成了带 `/用户名` 的个人主页，或平台实例地址填错。Gitea 请只填实例根地址（如 `http://gitea.example.com`）。
 - **提示「平台鉴权失败」（401 / 403）**：检查令牌是否过期或被吊销、是否勾选了 `repository`（GitHub 为 `public_repo` / `repo`）读取权限。若网页令牌解密失败（例如更换了加密主密钥），接口会因空令牌鉴权失败，请在「设置 → 平台管理」重新编辑并填入令牌。
 - **Docker 容器内无法连接 Gitea**：Gitea 在宿主机上时使用 `http://host.docker.internal:<端口>`；在局域网其他机器上时填对应局域网 IP，并确认 Gitea 未只监听 `127.0.0.1`。
+- **保存平台报 `EACCES`（`.token.key` / `settings.json` permission denied）**：宿主机挂载的数据目录对容器内 `nextjs`（uid 1001）不可写（常见于 NAS ZFS/ACL 目录）。新版镜像启动时会自动修复目录权限；旧镜像可在宿主机执行 `chown -R 1001:1001 <数据目录绝对路径>`（若无 chown 权限则 `chmod -R a+rwX <数据目录>`）后重启容器。
 - **修改 `.env` 后不生效**：本地开发需重启 `npm run dev`；Docker 部署修改 `.env` 后执行 `docker compose up -d` 重建容器环境（若只是网页设置中的实例/间隔配置，保存即生效，无需改 `.env`）。
 - **手动标记保存在哪里、会不会改动仓库**：只写入工作台服务器的 `data/manual-status.json`，远端仓库 Topics、文件、提交完全不变。若保存标记报错（仅可能是服务器本地磁盘/权限写入异常），看板会立即回滚并弹出提示。
 - **README 中的相对图片/链接打不开**：工作台会把 README 中的相对图片和相对文件链接拼到 `{仓库地址}/raw/branch/{分支}/...` 与 `{仓库地址}/src/branch/{分支}/...`。私有 Gitea 仓库的图片需要浏览器本身已登录该 Gitea 实例才能加载。
