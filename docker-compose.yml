@@ -1,0 +1,22 @@
+services:
+  workbench:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: gitea-workbench
+    restart: unless-stopped
+    ports:
+      - "${WORKBENCH_PORT:-3000}:3000"
+    environment:
+      GITEA_URL: ${GITEA_URL:-}
+      GITEA_TOKEN: ${GITEA_TOKEN:-}
+      CACHE_TTL_SECONDS: ${CACHE_TTL_SECONDS:-300}
+      TZ: Asia/Shanghai
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

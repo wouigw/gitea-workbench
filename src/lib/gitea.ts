@@ -1,0 +1,404 @@
+import type { CommitInfo } from './types';
+import { parseTimestamp } from './format';
+
+export interface GiteaConfig {
+  baseUrl: string;
+  token: string;
+  cacheTtlSeconds: number;
+}
+
+export class ConfigError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ConfigError';
+  }
+}
+
+export class GiteaError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly detail: string | null;
+
+  constructor(
+    message: string,
+    options: { status?: number; code?: string; detail?: string | null } = {},
+  ) {
+    super(message);
+    this.name = 'GiteaError';
+    this.status = options.status ?? 0;
+    this.code = options.code ?? 'GITEA_ERROR';
+    this.detail = options.detail ?? null;
+  }
+}
+
+export const DEFAULT_CACHE_TTL_SECONDS = 300;
+export const COMMIT_FETCH_LIMIT = 15;
+
+const REQUEST_TIMEOUT_MS = 20_000;
+const REPO_PAGE_LIMIT = 50;
+const MAX_REPO_PAGES = 200;
+
+/** 去掉末尾斜杠，并容忍误填的 /api/v1 后缀 */
+export function normalizeGiteaBaseUrl(raw: string): string {
+  let url = raw.trim().replace(/\/+$/, '');
+  if (url.toLowerCase().endsWith('/api/v1')) {
+    url = url.slice(0, -'/api/v1'.length).replace(/\/+$/, '');
+  }
+  return url;
+}
+
+export function getConfig(): GiteaConfig {
+  const rawUrl = process.env.GITEA_URL?.trim() ?? '';
+  const token = process.env.GITEA_TOKEN?.trim() ?? '';
+
+  const missing: string[] = [];
+  if (!rawUrl) missing.push('GITEA_URL');
+  if (!token) missing.push('GITEA_TOKEN');
+
+  if (missing.length > 0) {
+    throw new ConfigError(`缺少环境变量 ${missing.join('、')}，请在 .env 中配置后重启服务。`);
+  }
+
+  let baseUrl: string;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error('unsupported protocol');
+    }
+    baseUrl = normalizeGiteaBaseUrl(rawUrl);
+  } catch {
+    throw new ConfigError('GITEA_URL 不是合法的 http(s) 地址，例如 http://gitea.example.com。');
+  }
+
+  const parsedTtl = Number.parseInt(process.env.CACHE_TTL_SECONDS ?? '', 10);
+  const cacheTtlSeconds =
+    Number.isFinite(parsedTtl) && parsedTtl > 0 ? parsedTtl : DEFAULT_CACHE_TTL_SECONDS;
+
+  return { baseUrl, token, cacheTtlSeconds };
+}
+
+interface GiteaRequestResult<T> {
+  data: T;
+  headers: Headers;
+  status: number;
+}
+
+function extractGiteaErrorMessage(body: unknown): string | null {
+  if (!body || typeof body !== 'object') return null;
+  const record = body as { message?: unknown; errors?: unknown };
+  const parts: string[] = [];
+  if (typeof record.message === 'string' && record.message.trim()) parts.push(record.message.trim());
+  if (Array.isArray(record.errors)) {
+    for (const item of record.errors) {
+      if (typeof item === 'string' && item.trim()) parts.push(item.trim());
+    }
+  }
+  return parts.length > 0 ? parts.join('；') : null;
+}
+
+async function giteaRequest<T>(
+  config: GiteaConfig,
+  path: string,
+  init: { method?: string; body?: string } = {},
+): Promise<GiteaRequestResult<T>> {
+  const url = `${config.baseUrl}/api/v1${path}`;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: init.method ?? 'GET',
+      body: init.body,
+      cache: 'no-store',
+      signal: controller.signal,
+      headers: {
+        Accept: 'application/json',
+        Authorization: `token ${config.token}`,
+        ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+      },
+    });
+  } catch (error) {
+    if (controller.signal.aborted) {
+      throw new GiteaError('请求 Gitea 超时', {
+        code: 'GITEA_TIMEOUT',
+        detail: `超过 ${REQUEST_TIMEOUT_MS / 1000} 秒未收到响应`,
+      });
+    }
+    const cause =
+      error instanceof Error && error.cause instanceof Error ? error.cause.message : null;
+    throw new GiteaError('无法连接 Gitea 实例', {
+      code: 'GITEA_NETWORK',
+      detail: cause,
+    });
+  } finally {
+    clearTimeout(timeout);
+  }
+
+  if (!response.ok) {
+    let message = `${response.status} ${response.statusText}`.trim();
+    try {
+      const body: unknown = await response.json();
+      const parsed = extractGiteaErrorMessage(body);
+      if (parsed) message = parsed;
+    } catch {
+      // 错误响应不是 JSON 时保留状态码描述
+    }
+
+    const code =
+      response.status === 401 || response.status === 403
+        ? 'GITEA_AUTH'
+        : response.status === 404
+          ? 'GITEA_NOT_FOUND'
+          : 'GITEA_HTTP';
+
+    throw new GiteaError(message, { status: response.status, code, detail: message });
+  }
+
+  if (response.status === 204) {
+    return { data: null as T, headers: response.headers, status: 204 };
+  }
+
+  const text = await response.text();
+  if (!text) {
+    return { data: null as T, headers: response.headers, status: response.status };
+  }
+
+  let data: T;
+  try {
+    data = JSON.parse(text) as T;
+  } catch {
+    throw new GiteaError('Gitea 返回了无法解析的响应', {
+      status: response.status,
+      code: 'GITEA_BAD_RESPONSE',
+    });
+  }
+
+  return { data, headers: response.headers, status: response.status };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Gitea 原始数据类型                                                          */
+/* -------------------------------------------------------------------------- */
+
+interface GiteaOwner {
+  login?: string;
+  username?: string;
+}
+
+export interface GiteaRepository {
+  id: number;
+  name?: string;
+  full_name?: string;
+  owner?: GiteaOwner | null;
+  description?: string | null;
+  html_url?: string;
+  default_branch?: string;
+  language?: string | null;
+  topics?: string[] | null;
+  archived?: boolean;
+  empty?: boolean;
+  created_at?: string;
+  updated_at?: string;
+  pushed_at?: string | null;
+  stars_count?: number;
+  forks_count?: number;
+  open_issues_count?: number;
+}
+
+interface GiteaCommitAuthor {
+  name?: string;
+  date?: string;
+}
+
+interface GiteaCommit {
+  sha?: string;
+  message?: string;
+  created?: string;
+  html_url?: string;
+  author?: GiteaOwner | null;
+  commit?: {
+    message?: string;
+    author?: GiteaCommitAuthor | null;
+    committer?: GiteaCommitAuthor | null;
+  };
+}
+
+interface GiteaContent {
+  type?: string;
+  encoding?: string;
+  content?: string;
+  name?: string;
+  path?: string;
+}
+
+/* -------------------------------------------------------------------------- */
+/* API 封装                                                                    */
+/* -------------------------------------------------------------------------- */
+
+const seg = (value: string) => encodeURIComponent(value);
+
+export async function listUserRepos(config: GiteaConfig): Promise<GiteaRepository[]> {
+  const repos: GiteaRepository[] = [];
+  const seen = new Set<string>();
+
+  for (let page = 1; page <= MAX_REPO_PAGES; page += 1) {
+    const { data } = await giteaRequest<GiteaRepository[]>(
+      config,
+      `/user/repos?limit=${REPO_PAGE_LIMIT}&page=${page}`,
+    );
+
+    if (!Array.isArray(data) || data.length === 0) break;
+
+    let added = 0;
+    for (const repo of data) {
+      const key = repo.full_name || String(repo.id);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      repos.push(repo);
+      added += 1;
+    }
+
+    // 不足一页说明已经拉完；若整页都是重复数据则停止，避免异常服务端导致死循环
+    if (data.length < REPO_PAGE_LIMIT || added === 0) break;
+  }
+
+  return repos;
+}
+
+export async function getRepo(
+  config: GiteaConfig,
+  owner: string,
+  repo: string,
+): Promise<GiteaRepository> {
+  const { data } = await giteaRequest<GiteaRepository>(
+    config,
+    `/repos/${seg(owner)}/${seg(repo)}`,
+  );
+  if (!data || typeof data !== 'object') {
+    throw new GiteaError('Gitea 返回的仓库信息为空', { code: 'GITEA_BAD_RESPONSE' });
+  }
+  return data;
+}
+
+export async function getTopics(
+  config: GiteaConfig,
+  owner: string,
+  repo: string,
+): Promise<string[]> {
+  const { data } = await giteaRequest<{ topics?: unknown } | unknown[]>(
+    config,
+    `/repos/${seg(owner)}/${seg(repo)}/topics`,
+  );
+
+  const raw = Array.isArray(data) ? data : Array.isArray(data?.topics) ? data.topics : [];
+  return raw.filter((topic): topic is string => typeof topic === 'string');
+}
+
+export async function updateTopics(
+  config: GiteaConfig,
+  owner: string,
+  repo: string,
+  topics: string[],
+): Promise<void> {
+  await giteaRequest<unknown>(config, `/repos/${seg(owner)}/${seg(repo)}/topics`, {
+    method: 'PUT',
+    body: JSON.stringify({ topics }),
+  });
+}
+
+function normalizeCommit(raw: GiteaCommit): CommitInfo | null {
+  const sha = typeof raw.sha === 'string' ? raw.sha.trim() : '';
+  if (!sha) return null;
+
+  const rawMessageValue: unknown = raw.commit?.message ?? raw.message;
+  const rawMessage = typeof rawMessageValue === 'string' ? rawMessageValue : '';
+  const lines = rawMessage.replace(/\r\n?/g, '\n').split('\n');
+  const message = (lines[0] ?? '').trim() || rawMessage.replace(/\s+/g, ' ').trim();
+
+  const rawDateValue: unknown =
+    raw.commit?.author?.date ?? raw.commit?.committer?.date ?? raw.created;
+  const date = typeof rawDateValue === 'string' ? rawDateValue : '';
+  if (parseTimestamp(date) === null) return null;
+
+  const rawAuthorValue: unknown =
+    raw.commit?.author?.name ??
+    raw.commit?.committer?.name ??
+    raw.author?.login ??
+    raw.author?.username;
+  const author = typeof rawAuthorValue === 'string' ? rawAuthorValue.trim() : '';
+
+  return {
+    sha,
+    shortSha: sha.slice(0, 7),
+    message,
+    date,
+    author: author || '未知作者',
+    htmlUrl: typeof raw.html_url === 'string' ? raw.html_url.trim() : '',
+  };
+}
+
+export interface FetchCommitsResult {
+  commits: CommitInfo[];
+  /** 优先读取 X-Total-Count；缺失时退化为本次拉取到的数量 */
+  totalCount: number;
+}
+
+export async function fetchCommits(
+  config: GiteaConfig,
+  owner: string,
+  repo: string,
+): Promise<FetchCommitsResult> {
+  const { data, headers } = await giteaRequest<GiteaCommit[]>(
+    config,
+    `/repos/${seg(owner)}/${seg(repo)}/commits?limit=${COMMIT_FETCH_LIMIT}`,
+  );
+
+  if (!Array.isArray(data)) {
+    throw new GiteaError('Gitea 返回的提交记录格式异常', { code: 'GITEA_BAD_RESPONSE' });
+  }
+
+  const commits = data
+    .map(normalizeCommit)
+    .filter((commit): commit is CommitInfo => commit !== null)
+    .sort((a, b) => (parseTimestamp(b.date) ?? 0) - (parseTimestamp(a.date) ?? 0));
+
+  const headerTotal = Number.parseInt(headers.get('x-total-count') ?? '', 10);
+  const totalCount =
+    Number.isFinite(headerTotal) && headerTotal >= 0
+      ? Math.max(headerTotal, commits.length)
+      : commits.length;
+
+  return { commits, totalCount };
+}
+
+/** 读取仓库根目录文件并做 Base64 解码；文件不存在（404/422）返回 null */
+export async function getFileContent(
+  config: GiteaConfig,
+  owner: string,
+  repo: string,
+  filePath: string,
+): Promise<string | null> {
+  try {
+    const { data } = await giteaRequest<GiteaContent | GiteaContent[]>(
+      config,
+      `/repos/${seg(owner)}/${seg(repo)}/contents/${filePath.split('/').map(seg).join('/')}`,
+    );
+
+    if (!data || Array.isArray(data)) return null;
+    if (data.type && data.type !== 'file') return null;
+    if (typeof data.content !== 'string' || data.content.length === 0) return null;
+
+    const encoding = (data.encoding ?? 'base64').toLowerCase();
+    if (encoding !== 'base64') return null;
+
+    return Buffer.from(data.content.replace(/\s+/g, ''), 'base64')
+      .toString('utf8')
+      .replace(/^\uFEFF/, '');
+  } catch (error) {
+    if (error instanceof GiteaError && (error.status === 404 || error.status === 422)) {
+      return null;
+    }
+    throw error;
+  }
+}

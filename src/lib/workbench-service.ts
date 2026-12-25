@@ -1,0 +1,376 @@
+import { createLimiter, mapWithConcurrency, REPO_CONCURRENCY } from './concurrency';
+import { DAY_MS, elapsedDays, formatDateKey, parseTimestamp } from './format';
+import {
+  fetchCommits,
+  getConfig,
+  getFileContent,
+  getRepo,
+  getTopics,
+  listUserRepos,
+  updateTopics,
+  type GiteaConfig,
+  type GiteaRepository,
+} from './gitea';
+import {
+  applyStatusChange,
+  applyStatusTopic,
+  computeAutoStatus,
+  detectManualStatus,
+} from './status';
+import { buildSummary } from './summary-template';
+import { resolveTodo } from './todo';
+import type {
+  CommitInfo,
+  Project,
+  ProjectsPayload,
+  ProjectStatus,
+} from './types';
+
+const COMMIT_DISPLAY_LIMIT = 10;
+
+interface Snapshot {
+  payload: ProjectsPayload;
+  expiresAtMs: number;
+}
+
+interface CacheState {
+  snapshot: Snapshot | null;
+  inFlight: Promise<ProjectsPayload> | null;
+  version: number;
+}
+
+const globalForCache = globalThis as typeof globalThis & {
+  __giteaWorkbenchCache?: CacheState;
+};
+
+function getCacheState(): CacheState {
+  if (!globalForCache.__giteaWorkbenchCache) {
+    globalForCache.__giteaWorkbenchCache = { snapshot: null, inFlight: null, version: 0 };
+  }
+  return globalForCache.__giteaWorkbenchCache;
+}
+
+function cleanString(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function toCount(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
+}
+
+function resolveIdentity(repo: GiteaRepository): { owner: string; name: string; fullName: string } {
+  const fullName = cleanString(repo.full_name);
+  const [fallbackOwner = '', ...rest] = fullName.split('/');
+  const owner = cleanString(repo.owner?.login ?? repo.owner?.username) || fallbackOwner;
+  const name = cleanString(repo.name) || rest.join('/');
+  return { owner, name, fullName: fullName || `${owner}/${name}` };
+}
+
+async function buildProject(
+  repo: GiteaRepository,
+  config: GiteaConfig,
+  limit: <T>(task: () => Promise<T>) => Promise<T>,
+  nowMs: number,
+): Promise<Project> {
+  const { owner, name, fullName } = resolveIdentity(repo);
+  const warnings: string[] = [];
+
+  const repoIsEmpty = repo.empty === true;
+  const archived = repo.archived === true;
+  const repoHtmlUrl = cleanString(repo.html_url) || `${config.baseUrl}/${fullName}`;
+
+  /* ----------------------------- Topics ----------------------------- */
+  let topics: string[] = [];
+  try {
+    topics = await limit(() => getTopics(config, owner, name));
+  } catch {
+    topics = Array.isArray(repo.topics)
+      ? repo.topics.filter((topic): topic is string => typeof topic === 'string')
+      : [];
+    warnings.push('Topics 读取失败，已使用仓库元数据中的标签');
+  }
+
+  /* ----------------------------- Commits ---------------------------- */
+  let commits: CommitInfo[] = [];
+  let totalCommits = 0;
+  let commitsKnown = true;
+
+  if (!repoIsEmpty) {
+    try {
+      const result = await limit(() => fetchCommits(config, owner, name));
+      commits = result.commits.map((commit) =>
+        commit.htmlUrl ? commit : { ...commit, htmlUrl: `${repoHtmlUrl}/commit/${commit.sha}` },
+      );
+      totalCommits = result.totalCount;
+    } catch {
+      commitsKnown = false;
+      warnings.push('提交记录读取失败，活跃度按仓库更新时间估算');
+    }
+  }
+
+  /* --------------------------- TODO / README ------------------------ */
+  const safeFile = async (filePath: string): Promise<string | null> => {
+    if (repoIsEmpty) return null;
+    try {
+      return await limit(() => getFileContent(config, owner, name, filePath));
+    } catch {
+      warnings.push(`${filePath} 读取失败`);
+      return null;
+    }
+  };
+
+  const [todoMarkdown, readme] = await Promise.all([safeFile('TODO.md'), safeFile('README.md')]);
+  const todo = resolveTodo(todoMarkdown, readme);
+
+  /* --------------------------- 提交指标计算 -------------------------- */
+  let lastCommitAt: string | null = null;
+  let lastCommitMessage: string | null = null;
+
+  if (commitsKnown) {
+    const latest = commits[0] ?? null;
+    lastCommitAt = latest?.date ?? null;
+    lastCommitMessage = latest?.message ?? null;
+  } else {
+    // 提交接口失败时的降级：用仓库更新时间估算最近活跃度
+    const fallback = repo.pushed_at ?? repo.updated_at ?? repo.created_at ?? null;
+    lastCommitAt = parseTimestamp(fallback) !== null ? fallback : null;
+  }
+
+  let commitsLast7d = 0;
+  let commitsLast30d = 0;
+  for (const commit of commits) {
+    const timestamp = parseTimestamp(commit.date);
+    if (timestamp === null) continue;
+    const age = Math.max(0, nowMs - timestamp);
+    if (age <= 7 * DAY_MS) commitsLast7d += 1;
+    if (age <= 30 * DAY_MS) commitsLast30d += 1;
+  }
+
+  const daysSinceLastCommit = elapsedDays(lastCommitAt, nowMs);
+  const lastCommitDate = lastCommitAt ? formatDateKey(lastCommitAt) : null;
+  const daysSinceCreation = elapsedDays(repo.created_at, nowMs);
+
+  const empty =
+    repoIsEmpty || (repo.empty === undefined && commitsKnown && totalCommits === 0);
+
+  const autoStatus = computeAutoStatus({
+    archived,
+    empty,
+    totalCommits,
+    commitsKnown,
+    daysSinceCreation,
+    daysSinceLastCommit,
+    todo,
+  });
+
+  const manualStatus = detectManualStatus(topics);
+  const status: ProjectStatus = manualStatus ?? autoStatus;
+
+  const summary = buildSummary({
+    status,
+    daysSinceLastCommit,
+    commitsLast7d,
+    commitsLast30d,
+    lastCommitMessage,
+    todo,
+    totalCommits,
+    lastCommitDate,
+  });
+
+  const createdAt = repo.created_at ?? new Date(nowMs).toISOString();
+  const updatedAt = repo.updated_at ?? createdAt;
+
+  return {
+    id: typeof repo.id === 'number' ? repo.id : 0,
+    owner,
+    name,
+    fullName,
+    description: cleanString(repo.description),
+    htmlUrl: repoHtmlUrl,
+    defaultBranch: cleanString(repo.default_branch) || 'main',
+    language: cleanString(repo.language) || null,
+    topics,
+    status,
+    manual: manualStatus !== null,
+    autoStatus,
+    manualStatus,
+    archived,
+    empty,
+    stars: toCount(repo.stars_count),
+    forks: toCount(repo.forks_count),
+    openIssues: toCount(repo.open_issues_count),
+    createdAt,
+    updatedAt,
+    totalCommits,
+    daysSinceLastCommit,
+    commitsLast7d,
+    commitsLast30d,
+    lastCommitAt,
+    lastCommitDate,
+    lastCommitMessage,
+    todo,
+    summary,
+    commits: commits.slice(0, COMMIT_DISPLAY_LIMIT),
+    readme,
+    warning: warnings.length > 0 ? Array.from(new Set(warnings)).join('；') : null,
+  };
+}
+
+function compareProjects(a: Project, b: Project): number {
+  const aTime = parseTimestamp(a.lastCommitAt) ?? 0;
+  const bTime = parseTimestamp(b.lastCommitAt) ?? 0;
+  if (aTime !== bTime) return bTime - aTime;
+  return a.name.localeCompare(b.name, 'zh-CN');
+}
+
+async function fetchAllProjects(
+  config: GiteaConfig,
+): Promise<{ projects: Project[]; syncedAt: string }> {
+  const nowMs = Date.now();
+  const repos = await listUserRepos(config);
+
+  // 两层并发上限：最多同时处理 5 个仓库，且全局最多 5 个 Gitea 辅助请求在途
+  const limiter = createLimiter(REPO_CONCURRENCY);
+  const projects = await mapWithConcurrency(repos, REPO_CONCURRENCY, (repo) =>
+    buildProject(repo, config, limiter, nowMs),
+  );
+
+  projects.sort(compareProjects);
+  return { projects, syncedAt: new Date().toISOString() };
+}
+
+async function fetchSingleProject(
+  config: GiteaConfig,
+  owner: string,
+  repo: string,
+): Promise<Project> {
+  const repoInfo = await getRepo(config, owner, repo);
+  const limiter = createLimiter(REPO_CONCURRENCY);
+  return buildProject(repoInfo, config, limiter, Date.now());
+}
+
+/**
+ * 获取工作台数据：
+ * - 有效缓存直接返回（hit = true）
+ * - 并发请求共享同一个 inFlight Promise，避免重复轰炸 Gitea
+ * - 强制同步通过递增 version 使旧请求的结果失效
+ */
+export async function getProjects(): Promise<ProjectsPayload> {
+  const config = getConfig();
+  const state = getCacheState();
+
+  if (state.snapshot && state.snapshot.expiresAtMs > Date.now()) {
+    const payload = state.snapshot.payload;
+    return { ...payload, cache: { ...payload.cache, hit: true } };
+  }
+
+  if (state.inFlight) return state.inFlight;
+
+  const version = state.version;
+
+  const task = (async (): Promise<ProjectsPayload> => {
+    const { projects, syncedAt } = await fetchAllProjects(config);
+    const completedMs = Date.now();
+    const expiresAtMs = completedMs + config.cacheTtlSeconds * 1000;
+    const payload: ProjectsPayload = {
+      projects,
+      syncedAt,
+      cache: {
+        ttlSeconds: config.cacheTtlSeconds,
+        expiresAt: new Date(expiresAtMs).toISOString(),
+        hit: false,
+      },
+    };
+
+    if (state.version === version) {
+      state.snapshot = { payload, expiresAtMs };
+    }
+    return payload;
+  })();
+
+  if (state.version === version) {
+    state.inFlight = task;
+    task.then(
+      () => {
+        if (state.inFlight === task) state.inFlight = null;
+      },
+      () => {
+        if (state.inFlight === task) state.inFlight = null;
+      },
+    );
+  }
+
+  return task;
+}
+
+/** 清空内存缓存并重新全量拉取（POST /api/sync） */
+export async function forceSync(): Promise<ProjectsPayload> {
+  const state = getCacheState();
+  state.version += 1;
+  state.snapshot = null;
+  state.inFlight = null;
+  return getProjects();
+}
+
+function sameTopics(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((topic, index) => topic === b[index]);
+}
+
+/**
+ * 写回状态到 Gitea Topics，并同步更新内存缓存中的单个项目。
+ * target 为 null 表示删除全部 status-* 标签，恢复自动识别。
+ */
+export async function updateProjectStatus(
+  owner: string,
+  repo: string,
+  target: ProjectStatus | null,
+): Promise<Project> {
+  const config = getConfig();
+  const state = getCacheState();
+  const nowMs = Date.now();
+  const fullNameLower = `${owner}/${repo}`.toLowerCase();
+
+  const cached =
+    state.snapshot && state.snapshot.expiresAtMs > nowMs
+      ? (state.snapshot.payload.projects.find(
+          (project) => project.fullName.toLowerCase() === fullNameLower,
+        ) ?? null)
+      : null;
+
+  // 先取到基准项目再写 Gitea：若基准数据读取失败，不会出现“已写入但无法返回结果”的不一致
+  const [currentTopics, baseProject] = await Promise.all([
+    getTopics(config, owner, repo),
+    cached ? Promise.resolve(cached) : fetchSingleProject(config, owner, repo),
+  ]);
+
+  const nextTopics = applyStatusTopic(currentTopics, target);
+  if (!sameTopics(currentTopics, nextTopics)) {
+    await updateTopics(config, owner, repo, nextTopics);
+  }
+
+  // 乐观更新与后端写回共用 applyStatusChange，保证 summary 计算一致
+  const updated: Project = {
+    ...applyStatusChange(baseProject, target),
+    topics: nextTopics,
+  };
+
+  const snapshot = state.snapshot;
+  if (snapshot && snapshot.expiresAtMs > Date.now()) {
+    const exists = snapshot.payload.projects.some(
+      (project) => project.fullName.toLowerCase() === fullNameLower,
+    );
+    if (exists) {
+      state.snapshot = {
+        ...snapshot,
+        payload: {
+          ...snapshot.payload,
+          projects: snapshot.payload.projects.map((project) =>
+            project.fullName.toLowerCase() === fullNameLower ? updated : project,
+          ),
+        },
+      };
+    }
+  }
+
+  return updated;
+}
