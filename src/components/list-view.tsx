@@ -2,12 +2,15 @@
 
 import { ChevronRight, Clock3, ExternalLink } from 'lucide-react';
 import type { KeyboardEvent } from 'react';
-import { LanguageLabel, ModeBadge, StaleBadge } from '@/components/badges';
-import { StatusPill } from '@/components/status-pill';
+import { LanguageLabel, ModeBadge } from '@/components/badges';
+import { ProjectDisplayName } from '@/components/project-name';
+import { StatusPill, StatusDot } from '@/components/status-pill';
 import { cn } from '@/lib/cn';
 import { formatDateTime, formatRelativeTime } from '@/lib/format';
-import { isStaleProject } from '@/lib/status';
-import type { Project, TodoInfo } from '@/lib/types';
+import { STATUS_META, STATUS_ORDER } from '@/lib/status';
+import type { Project, ProjectStatus, TodoInfo } from '@/lib/types';
+
+export type ListStatusFilter = ProjectStatus | 'all';
 
 const LIST_GRID =
   'lg:grid lg:grid-cols-[104px_minmax(0,1fr)_108px_96px_92px_56px] lg:items-center lg:gap-4';
@@ -61,8 +64,6 @@ function ListRow({
   now: number;
   onSelect: (project: Project) => void;
 }) {
-  const stale = isStaleProject(project);
-
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (event.target !== event.currentTarget) return;
     if (event.key === 'Enter' || event.key === ' ') {
@@ -91,14 +92,16 @@ function ListRow({
             <div className="flex flex-wrap items-center gap-1.5">
               <StatusPill status={project.status} />
               <ModeBadge manual={project.manual} />
-              {stale && <StaleBadge />}
+              <span
+                title={`来自实例：${project.instanceLabel}`}
+                className="rounded-md border border-border bg-surface-2 px-1.5 py-0.5 text-[10px] font-medium leading-none text-muted"
+              >
+                {project.instanceLabel}
+              </span>
             </div>
-            <h3
-              className="mt-2.5 truncate text-[14px] font-semibold tracking-[-0.01em] text-text"
-              title={project.fullName}
-            >
-              {project.name}
-            </h3>
+            <div className="mt-2.5">
+              <ProjectDisplayName project={project} titleClassName="text-[14px] leading-5" />
+            </div>
           </div>
           <ExternalLinkButton project={project} />
         </div>
@@ -130,15 +133,15 @@ function ListRow({
         </div>
 
         <div className="min-w-0">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <h3
-              className="truncate text-[13.5px] font-semibold tracking-[-0.008em] text-text"
-              title={project.fullName}
+          <div className="flex min-w-0 items-start gap-1.5">
+            <ProjectDisplayName project={project} titleClassName="text-[13.5px] leading-5" />
+            <ModeBadge manual={project.manual} className="mt-0.5" />
+            <span
+              title={`来自实例：${project.instanceLabel}`}
+              className="mt-0.5 shrink-0 rounded-md border border-border bg-surface-2 px-1.5 py-0.5 text-[10px] font-medium leading-none text-muted"
             >
-              {project.name}
-            </h3>
-            <ModeBadge manual={project.manual} />
-            {stale && <StaleBadge />}
+              {project.instanceLabel}
+            </span>
           </div>
           <p className="mt-1 line-clamp-1 text-[12px] leading-5 text-muted" title={project.summary}>
             {project.summary}
@@ -181,12 +184,72 @@ function ListRow({
 interface ListViewProps {
   projects: Project[];
   now: number;
+  statusFilter: ListStatusFilter;
+  onStatusFilterChange: (value: ListStatusFilter) => void;
+  statusCounts: Record<ProjectStatus, number>;
+  hiddenStatuses: ReadonlySet<ProjectStatus>;
   onSelect: (project: Project) => void;
 }
 
-export function ListView({ projects, now, onSelect }: ListViewProps) {
+export function ListView({
+  projects,
+  now,
+  statusFilter,
+  onStatusFilterChange,
+  statusCounts,
+  hiddenStatuses,
+  onSelect,
+}: ListViewProps) {
+  const visibleStatuses = STATUS_ORDER.filter((status) => !hiddenStatuses.has(status));
+  const totalVisible = visibleStatuses.reduce((sum, status) => sum + statusCounts[status], 0);
+
   return (
     <div className="overflow-hidden rounded-2xl border border-border bg-surface shadow-card">
+      <div
+        className="flex flex-wrap items-center gap-1 border-b border-border bg-surface-2/50 px-4 py-2.5 sm:px-5"
+        role="group"
+        aria-label="按状态筛选项目"
+      >
+        <button
+          type="button"
+          aria-pressed={statusFilter === 'all'}
+          onClick={() => onStatusFilterChange('all')}
+          className={cn(
+            'inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-[12px] font-medium transition-colors',
+            statusFilter === 'all'
+              ? 'bg-surface-3 text-text shadow-[inset_0_0_0_1px_rgb(var(--border-strong))]'
+              : 'text-muted hover:bg-surface-2 hover:text-text',
+          )}
+        >
+          全部状态
+          <span className="font-mono text-[10px] tabular-nums text-faint">{totalVisible}</span>
+        </button>
+
+        {visibleStatuses.map((status) => {
+          const active = statusFilter === status;
+          return (
+            <button
+              key={status}
+              type="button"
+              aria-pressed={active}
+              onClick={() => onStatusFilterChange(status)}
+              className={cn(
+                'inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-[12px] font-medium transition-colors',
+                active
+                  ? 'bg-surface-3 text-text shadow-[inset_0_0_0_1px_rgb(var(--border-strong))]'
+                  : 'text-muted hover:bg-surface-2 hover:text-text',
+              )}
+            >
+              <StatusDot status={status} />
+              {STATUS_META[status].label}
+              <span className="font-mono text-[10px] tabular-nums text-faint">
+                {statusCounts[status]}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
       <div
         className={cn(
           'hidden border-b border-border bg-surface-2/70 px-5 py-2.5',
@@ -201,9 +264,15 @@ export function ListView({ projects, now, onSelect }: ListViewProps) {
         <span className="eyebrow text-right">操作</span>
       </div>
 
-      {projects.map((project) => (
-        <ListRow key={project.fullName} project={project} now={now} onSelect={onSelect} />
-      ))}
+      {projects.length === 0 ? (
+        <div className="px-5 py-12 text-center text-[12.5px] text-faint">
+          当前筛选状态下没有项目
+        </div>
+      ) : (
+        projects.map((project) => (
+          <ListRow key={project.fullName} project={project} now={now} onSelect={onSelect} />
+        ))
+      )}
     </div>
   );
 }

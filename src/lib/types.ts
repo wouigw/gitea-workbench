@@ -2,10 +2,6 @@ export const PROJECT_STATUSES = ['idea', 'active', 'paused', 'done'] as const;
 
 export type ProjectStatus = (typeof PROJECT_STATUSES)[number];
 
-export const STATUS_FILTERS = ['all', 'manual', 'auto', 'stale'] as const;
-
-export type StatusFilter = (typeof STATUS_FILTERS)[number];
-
 export type ViewMode = 'board' | 'list';
 
 export type TodoSource = 'TODO.md' | 'README.md';
@@ -38,8 +34,14 @@ export interface CommitInfo {
 
 export interface Project {
   id: number;
+  /** 所属 Gitea 实例 id */
+  instanceId: string;
+  /** 所属 Gitea 实例显示名 */
+  instanceLabel: string;
   owner: string;
   name: string;
+  /** README 首个 H1 大标题；无 README 或找不到 H1 时为 null，展示时回退到 name */
+  displayName: string | null;
   fullName: string;
   description: string;
   htmlUrl: string;
@@ -87,10 +89,108 @@ export interface ProjectsPayload {
     /** 本次响应是否直接来自内存缓存 */
     hit: boolean;
   };
+  /** 尚未配置任何可用 Gitea 实例时为真，前端应引导进入设置 */
+  needsSetup?: boolean;
 }
 
 export interface StatusUpdateResponse {
   project: Project;
+}
+
+/** 自动刷新间隔（秒），0 表示关闭 */
+export const AUTO_REFRESH_OPTIONS = [0, 60, 300, 900, 1800, 3600] as const;
+export type AutoRefreshSeconds = (typeof AUTO_REFRESH_OPTIONS)[number];
+
+/** 受支持的 Git 平台类型 */
+export const PLATFORM_TYPES = ['gitea', 'github'] as const;
+export type PlatformType = (typeof PLATFORM_TYPES)[number];
+
+/** 持久化到 settings.json 的单个实例（token 以密文存储） */
+export interface StoredInstance {
+  id: string;
+  /** 化名：看板与列表中展示的平台名称 */
+  label: string;
+  platform: PlatformType;
+  baseUrl: string;
+  /** AES-256-GCM 密文；env 来源实例为空 */
+  tokenEncrypted: string;
+  /** env 来源实例的 token 从环境变量实时读取，不落盘 */
+  source: 'env' | 'settings';
+  /** 已断开连接的仓库 full_name（小写） */
+  excludedRepos: string[];
+}
+
+export interface WorkbenchSettings {
+  autoRefreshSeconds: number;
+  /** 当前选中的实例 id；null 表示全部实例聚合 */
+  activeInstanceId: string | null;
+  instances: StoredInstance[];
+}
+
+/** 解析后的运行时实例（含明文 token，仅存在于服务端内存） */
+export interface ResolvedInstance {
+  id: string;
+  label: string;
+  platform: PlatformType;
+  baseUrl: string;
+  token: string;
+  source: 'env' | 'settings';
+  excludedRepos: string[];
+}
+
+/** 回传浏览器的实例信息（绝不包含明文 token） */
+export interface InstanceView {
+  id: string;
+  label: string;
+  platform: PlatformType;
+  baseUrl: string;
+  source: 'env' | 'settings';
+  hasToken: boolean;
+  tokenHint: string;
+  excludedRepos: string[];
+}
+
+export interface ConnectedRepoOption {
+  fullName: string;
+  name: string;
+  htmlUrl: string;
+  description: string;
+  connected: boolean;
+}
+
+/** 前端提交给 PUT /api/settings 的实例输入（token 明文仅在传输中出现，服务端加密落盘） */
+export interface InstanceInput {
+  id?: string;
+  label: string;
+  platform: PlatformType;
+  baseUrl: string;
+  /** 新增实例必填；编辑实例留空表示沿用原 token */
+  token?: string;
+  excludedRepos: string[];
+}
+
+export interface SettingsSaveInput {
+  autoRefreshSeconds: number;
+  activeInstanceId: string | null;
+  instances: InstanceInput[];
+}
+
+export interface SettingsPayload {
+  settings: {
+    autoRefreshSeconds: number;
+    activeInstanceId: string | null;
+  };
+  instances: InstanceView[];
+  repos: ConnectedRepoOption[];
+  /** 只读的 .env 部署配置（网页不可修改） */
+  envConfig: {
+    giteaUrl: string;
+    hasGiteaToken: boolean;
+    cacheTtlSeconds: number;
+    encryptionKeySource: 'env' | 'generated';
+  };
+  /** 是否没有任何可用实例（.env 无 token 且 settings 无实例） */
+  needsSetup: boolean;
 }
 
 export interface ApiErrorBody {

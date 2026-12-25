@@ -2,7 +2,6 @@ import { createLimiter, mapWithConcurrency, REPO_CONCURRENCY } from './concurren
 import { DAY_MS, elapsedDays, formatDateKey, parseTimestamp } from './format';
 import {
   fetchCommits,
-  getConfig,
   getFileContent,
   getRepo,
   getTopics,
@@ -17,10 +16,12 @@ import {
   computeAutoStatus,
   detectManualStatus,
 } from './status';
-import { buildSummary } from './summary-template';
+import { extractReadmeTitle } from './readme-title';
+import { generateProjectSummary } from './summary-template';
 import { resolveTodo } from './todo';
 import type {
   CommitInfo,
+  ConnectedRepoOption,
   Project,
   ProjectsPayload,
   ProjectStatus,
@@ -40,14 +41,25 @@ interface CacheState {
 }
 
 const globalForCache = globalThis as typeof globalThis & {
-  __giteaWorkbenchCache?: CacheState;
+  __giteaWorkbenchCacheByInstance?: Map<string, CacheState>;
 };
 
-function getCacheState(): CacheState {
-  if (!globalForCache.__giteaWorkbenchCache) {
-    globalForCache.__giteaWorkbenchCache = { snapshot: null, inFlight: null, version: 0 };
+/** 按实例隔离的缓存状态（每个实例独立的 TTL 快照、in-flight 与版本号） */
+function getCacheState(instanceId: string): CacheState {
+  if (!globalForCache.__giteaWorkbenchCacheByInstance) {
+    globalForCache.__giteaWorkbenchCacheByInstance = new Map();
   }
-  return globalForCache.__giteaWorkbenchCache;
+  const map = globalForCache.__giteaWorkbenchCacheByInstance;
+  let state = map.get(instanceId);
+  if (!state) {
+    state = { snapshot: null, inFlight: null, version: 0 };
+    map.set(instanceId, state);
+  }
+  return state;
+}
+
+function isRepoConnected(fullName: string, excludedRepos: string[]): boolean {
+  return !excludedRepos.includes(fullName.trim().toLowerCase());
 }
 
 function cleanString(value: unknown): string {
@@ -166,7 +178,7 @@ async function buildProject(
   const manualStatus = detectManualStatus(topics);
   const status: ProjectStatus = manualStatus ?? autoStatus;
 
-  const summary = buildSummary({
+  const summary = generateProjectSummary({
     status,
     daysSinceLastCommit,
     commitsLast7d,
@@ -182,8 +194,11 @@ async function buildProject(
 
   return {
     id: typeof repo.id === 'number' ? repo.id : 0,
+    instanceId: config.instanceId,
+    instanceLabel: config.label,
     owner,
     name,
+    displayName: extractReadmeTitle(readme),
     fullName,
     description: cleanString(repo.description),
     htmlUrl: repoHtmlUrl,
@@ -196,7 +211,7 @@ async function buildProject(
     manualStatus,
     archived,
     empty,
-    stars: toCount(repo.stars_count),
+    stars: toCount(repo.stars_count ?? repo.stargazers_count),
     forks: toCount(repo.forks_count),
     openIssues: toCount(repo.open_issues_count),
     createdAt,
@@ -227,7 +242,10 @@ async function fetchAllProjects(
   config: GiteaConfig,
 ): Promise<{ projects: Project[]; syncedAt: string }> {
   const nowMs = Date.now();
-  const repos = await listUserRepos(config);
+  const allRepos = await listUserRepos(config);
+  const repos = allRepos.filter((repo) =>
+    isRepoConnected(repo.full_name || `${repo.owner?.login ?? ''}/${repo.name ?? ''}`, config.excludedRepos),
+  );
 
   // 两层并发上限：最多同时处理 5 个仓库，且全局最多 5 个 Gitea 辅助请求在途
   const limiter = createLimiter(REPO_CONCURRENCY);
@@ -237,6 +255,45 @@ async function fetchAllProjects(
 
   projects.sort(compareProjects);
   return { projects, syncedAt: new Date().toISOString() };
+}
+
+/** 列出 Gitea 中全部仓库及当前连接状态（供设置页管理） */
+export async function listConnectedRepoOptions(
+  config: GiteaConfig,
+): Promise<ConnectedRepoOption[]> {
+  const repos = await listUserRepos(config);
+  const options = repos.map((repo) => {
+    const identity = resolveIdentity(repo);
+    return {
+      fullName: identity.fullName,
+      name: identity.name,
+      htmlUrl: cleanString(repo.html_url) || `${config.baseUrl}/${identity.fullName}`,
+      description: cleanString(repo.description),
+      connected: isRepoConnected(identity.fullName, config.excludedRepos),
+    };
+  });
+  options.sort((a, b) => a.fullName.localeCompare(b.fullName, 'zh-CN'));
+  return options;
+}
+
+/** 清空项目缓存（不传 instanceId 时清空全部实例） */
+export function invalidateProjectsCache(instanceId?: string): void {
+  const map = globalForCache.__giteaWorkbenchCacheByInstance;
+  if (!map) return;
+  if (instanceId) {
+    const state = map.get(instanceId);
+    if (state) {
+      state.version += 1;
+      state.snapshot = null;
+      state.inFlight = null;
+    }
+    return;
+  }
+  for (const state of map.values()) {
+    state.version += 1;
+    state.snapshot = null;
+    state.inFlight = null;
+  }
 }
 
 async function fetchSingleProject(
@@ -255,9 +312,8 @@ async function fetchSingleProject(
  * - 并发请求共享同一个 inFlight Promise，避免重复轰炸 Gitea
  * - 强制同步通过递增 version 使旧请求的结果失效
  */
-export async function getProjects(): Promise<ProjectsPayload> {
-  const config = getConfig();
-  const state = getCacheState();
+export async function getProjects(config: GiteaConfig): Promise<ProjectsPayload> {
+  const state = getCacheState(config.instanceId);
 
   if (state.snapshot && state.snapshot.expiresAtMs > Date.now()) {
     const payload = state.snapshot.payload;
@@ -304,12 +360,12 @@ export async function getProjects(): Promise<ProjectsPayload> {
 }
 
 /** 清空内存缓存并重新全量拉取（POST /api/sync） */
-export async function forceSync(): Promise<ProjectsPayload> {
-  const state = getCacheState();
+export async function forceSync(config: GiteaConfig): Promise<ProjectsPayload> {
+  const state = getCacheState(config.instanceId);
   state.version += 1;
   state.snapshot = null;
   state.inFlight = null;
-  return getProjects();
+  return getProjects(config);
 }
 
 function sameTopics(a: readonly string[], b: readonly string[]): boolean {
@@ -321,12 +377,12 @@ function sameTopics(a: readonly string[], b: readonly string[]): boolean {
  * target 为 null 表示删除全部 status-* 标签，恢复自动识别。
  */
 export async function updateProjectStatus(
+  config: GiteaConfig,
   owner: string,
   repo: string,
   target: ProjectStatus | null,
 ): Promise<Project> {
-  const config = getConfig();
-  const state = getCacheState();
+  const state = getCacheState(config.instanceId);
   const nowMs = Date.now();
   const fullNameLower = `${owner}/${repo}`.toLowerCase();
 

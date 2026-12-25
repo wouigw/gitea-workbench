@@ -1,4 +1,6 @@
 import { errorResponse, jsonNoStore } from '@/lib/http';
+import { configFromInstance } from '@/lib/gitea';
+import { resolveInstanceOrDefault } from '@/lib/settings';
 import { isProjectStatus } from '@/lib/status';
 import type { ApiErrorBody, ProjectStatus, StatusUpdateResponse } from '@/lib/types';
 import { updateProjectStatus } from '@/lib/workbench-service';
@@ -63,7 +65,18 @@ export async function PATCH(
       );
     }
 
-    const project = await updateProjectStatus(owner, repo, target);
+    const bodyInstanceId = (body as { instanceId?: unknown }).instanceId;
+    const instance = resolveInstanceOrDefault(
+      typeof bodyInstanceId === 'string' ? bodyInstanceId : null,
+    );
+    if (!instance) {
+      return jsonNoStore<ApiErrorBody>(
+        { error: '尚未配置任何 Gitea/GitHub 实例', code: 'NOT_CONFIGURED' },
+        { status: 503 },
+      );
+    }
+
+    const project = await updateProjectStatus(configFromInstance(instance), owner, repo, target);
     return jsonNoStore<StatusUpdateResponse>({ project });
   } catch (error) {
     return errorResponse(error);

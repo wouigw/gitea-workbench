@@ -1,6 +1,5 @@
 'use client';
 
-import { TriangleAlert } from 'lucide-react';
 import { cn } from '@/lib/cn';
 
 /** 手动 / 自动 微标 */
@@ -30,22 +29,6 @@ export function ModeBadge({ manual, className }: { manual: boolean; className?: 
     >
       <span className="h-1.5 w-1.5 rounded-full border border-faint" aria-hidden />
       自动
-    </span>
-  );
-}
-
-/** 吃灰预警黄标：进行中但超过 14 天未提交 */
-export function StaleBadge({ className }: { className?: string }) {
-  return (
-    <span
-      title="吃灰预警：项目处于进行中，但已超过 14 天没有提交"
-      className={cn(
-        'inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-warning/30 bg-warning/10 px-1.5 py-0.5 text-[10px] font-medium leading-none text-warning',
-        className,
-      )}
-    >
-      <TriangleAlert className="h-2.5 w-2.5" strokeWidth={2.2} aria-hidden />
-      吃灰预警
     </span>
   );
 }

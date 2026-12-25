@@ -1,10 +1,15 @@
-import type { CommitInfo } from './types';
+import type { CommitInfo, PlatformType, ResolvedInstance } from './types';
 import { parseTimestamp } from './format';
+import { getPlatformAdapter } from './platform';
 
 export interface GiteaConfig {
+  instanceId: string;
+  label: string;
+  platform: PlatformType;
   baseUrl: string;
   token: string;
   cacheTtlSeconds: number;
+  excludedRepos: string[];
 }
 
 export class ConfigError extends Error {
@@ -35,7 +40,6 @@ export const DEFAULT_CACHE_TTL_SECONDS = 300;
 export const COMMIT_FETCH_LIMIT = 15;
 
 const REQUEST_TIMEOUT_MS = 20_000;
-const REPO_PAGE_LIMIT = 50;
 const MAX_REPO_PAGES = 200;
 
 /** 去掉末尾斜杠，并容忍误填的 /api/v1 后缀 */
@@ -47,6 +51,26 @@ export function normalizeGiteaBaseUrl(raw: string): string {
   return url;
 }
 
+/** 从 .env 读取全局缓存 TTL（部署级配置，网页不可覆盖） */
+export function getCacheTtlSeconds(): number {
+  const parsedTtl = Number.parseInt(process.env.CACHE_TTL_SECONDS ?? '', 10);
+  return Number.isFinite(parsedTtl) && parsedTtl > 0 ? parsedTtl : DEFAULT_CACHE_TTL_SECONDS;
+}
+
+/** 由已解析的实例构造 GiteaConfig（token 来自服务端内存） */
+export function configFromInstance(instance: ResolvedInstance): GiteaConfig {
+  return {
+    instanceId: instance.id,
+    label: instance.label,
+    platform: instance.platform,
+    baseUrl: instance.baseUrl,
+    token: instance.token,
+    cacheTtlSeconds: getCacheTtlSeconds(),
+    excludedRepos: instance.excludedRepos,
+  };
+}
+
+/** 兼容旧调用：取 .env 实例（若已配置） */
 export function getConfig(): GiteaConfig {
   const rawUrl = process.env.GITEA_URL?.trim() ?? '';
   const token = process.env.GITEA_TOKEN?.trim() ?? '';
@@ -56,7 +80,7 @@ export function getConfig(): GiteaConfig {
   if (!token) missing.push('GITEA_TOKEN');
 
   if (missing.length > 0) {
-    throw new ConfigError(`缺少环境变量 ${missing.join('、')}，请在 .env 中配置后重启服务。`);
+    throw new ConfigError(`缺少环境变量 ${missing.join('、')}，可在 .env 中配置，或打开网页设置添加 Gitea 实例。`);
   }
 
   let baseUrl: string;
@@ -70,11 +94,15 @@ export function getConfig(): GiteaConfig {
     throw new ConfigError('GITEA_URL 不是合法的 http(s) 地址，例如 http://gitea.example.com。');
   }
 
-  const parsedTtl = Number.parseInt(process.env.CACHE_TTL_SECONDS ?? '', 10);
-  const cacheTtlSeconds =
-    Number.isFinite(parsedTtl) && parsedTtl > 0 ? parsedTtl : DEFAULT_CACHE_TTL_SECONDS;
-
-  return { baseUrl, token, cacheTtlSeconds };
+  return {
+    instanceId: 'env-default',
+    label: '默认实例 (.env)',
+    platform: 'gitea',
+    baseUrl,
+    token,
+    cacheTtlSeconds: getCacheTtlSeconds(),
+    excludedRepos: [],
+  };
 }
 
 interface GiteaRequestResult<T> {
@@ -101,7 +129,8 @@ async function giteaRequest<T>(
   path: string,
   init: { method?: string; body?: string } = {},
 ): Promise<GiteaRequestResult<T>> {
-  const url = `${config.baseUrl}/api/v1${path}`;
+  const adapter = getPlatformAdapter(config.platform);
+  const url = `${adapter.apiRoot(config.baseUrl)}${path}`;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
@@ -114,7 +143,7 @@ async function giteaRequest<T>(
       signal: controller.signal,
       headers: {
         Accept: 'application/json',
-        Authorization: `token ${config.token}`,
+        Authorization: adapter.authHeader(config.token),
         ...(init.body ? { 'Content-Type': 'application/json' } : {}),
       },
     });
@@ -202,6 +231,7 @@ export interface GiteaRepository {
   updated_at?: string;
   pushed_at?: string | null;
   stars_count?: number;
+  stargazers_count?: number;
   forks_count?: number;
   open_issues_count?: number;
 }
@@ -239,14 +269,12 @@ interface GiteaContent {
 const seg = (value: string) => encodeURIComponent(value);
 
 export async function listUserRepos(config: GiteaConfig): Promise<GiteaRepository[]> {
+  const adapter = getPlatformAdapter(config.platform);
   const repos: GiteaRepository[] = [];
   const seen = new Set<string>();
 
   for (let page = 1; page <= MAX_REPO_PAGES; page += 1) {
-    const { data } = await giteaRequest<GiteaRepository[]>(
-      config,
-      `/user/repos?limit=${REPO_PAGE_LIMIT}&page=${page}`,
-    );
+    const { data } = await giteaRequest<GiteaRepository[]>(config, adapter.repoListPath(page));
 
     if (!Array.isArray(data) || data.length === 0) break;
 
@@ -260,7 +288,7 @@ export async function listUserRepos(config: GiteaConfig): Promise<GiteaRepositor
     }
 
     // 不足一页说明已经拉完；若整页都是重复数据则停止，避免异常服务端导致死循环
-    if (data.length < REPO_PAGE_LIMIT || added === 0) break;
+    if (data.length < adapter.pageLimit || added === 0) break;
   }
 
   return repos;
@@ -286,13 +314,12 @@ export async function getTopics(
   owner: string,
   repo: string,
 ): Promise<string[]> {
-  const { data } = await giteaRequest<{ topics?: unknown } | unknown[]>(
+  const adapter = getPlatformAdapter(config.platform);
+  const { data } = await giteaRequest<unknown>(
     config,
     `/repos/${seg(owner)}/${seg(repo)}/topics`,
   );
-
-  const raw = Array.isArray(data) ? data : Array.isArray(data?.topics) ? data.topics : [];
-  return raw.filter((topic): topic is string => typeof topic === 'string');
+  return adapter.parseTopics(data);
 }
 
 export async function updateTopics(
@@ -301,9 +328,10 @@ export async function updateTopics(
   repo: string,
   topics: string[],
 ): Promise<void> {
+  const adapter = getPlatformAdapter(config.platform);
   await giteaRequest<unknown>(config, `/repos/${seg(owner)}/${seg(repo)}/topics`, {
     method: 'PUT',
-    body: JSON.stringify({ topics }),
+    body: adapter.updateTopicsBody(topics),
   });
 }
 
@@ -349,9 +377,10 @@ export async function fetchCommits(
   owner: string,
   repo: string,
 ): Promise<FetchCommitsResult> {
+  const adapter = getPlatformAdapter(config.platform);
   const { data, headers } = await giteaRequest<GiteaCommit[]>(
     config,
-    `/repos/${seg(owner)}/${seg(repo)}/commits?limit=${COMMIT_FETCH_LIMIT}`,
+    adapter.commitsPath(owner, repo),
   );
 
   if (!Array.isArray(data)) {

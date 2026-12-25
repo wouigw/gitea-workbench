@@ -14,7 +14,7 @@ import {
   type DragEndEvent,
   type DragStartEvent,
 } from '@dnd-kit/core';
-import { Inbox } from 'lucide-react';
+import { EyeOff, Inbox, RotateCcw } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { DraggableProjectCard, ProjectCardOverlay } from '@/components/project-card';
@@ -30,6 +30,7 @@ interface KanbanColumnProps {
   globalDisabled: boolean;
   pending: ReadonlySet<string>;
   onOpen: (project: Project) => void;
+  onHide: (status: ProjectStatus) => void;
 }
 
 function KanbanColumn({
@@ -39,6 +40,7 @@ function KanbanColumn({
   globalDisabled,
   pending,
   onOpen,
+  onHide,
 }: KanbanColumnProps) {
   const meta = STATUS_META[status];
   const { setNodeRef, isOver } = useDroppable({
@@ -67,9 +69,20 @@ function KanbanColumn({
             {meta.english}
           </span>
         </div>
-        <span className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-md bg-surface-3 px-1.5 font-mono text-[10.5px] tabular-nums text-muted">
-          {projects.length}
-        </span>
+        <div className="flex shrink-0 items-center gap-1">
+          <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-md bg-surface-3 px-1.5 font-mono text-[10.5px] tabular-nums text-muted">
+            {projects.length}
+          </span>
+          <button
+            type="button"
+            onClick={() => onHide(status)}
+            title={`隐藏「${meta.label}」状态的项目`}
+            aria-label={`隐藏「${meta.label}」状态的项目`}
+            className="inline-flex h-5 w-5 items-center justify-center rounded-md text-faint transition-colors hover:bg-surface-3 hover:text-text"
+          >
+            <EyeOff className="h-3 w-3" strokeWidth={1.9} aria-hidden />
+          </button>
+        </div>
       </header>
 
       <div className="flex flex-1 flex-col gap-2.5">
@@ -112,14 +125,31 @@ function KanbanColumn({
   );
 }
 
+const GRID_COLS: Record<number, string> = {
+  1: 'grid-cols-1',
+  2: 'grid-cols-2',
+  3: 'grid-cols-3',
+  4: 'grid-cols-4',
+};
+
+const BOARD_MIN_WIDTH: Record<number, string> = {
+  1: 'min-w-[280px]',
+  2: 'min-w-[560px]',
+  3: 'min-w-[840px]',
+  4: 'min-w-[1120px]',
+};
+
 interface KanbanBoardProps {
   projects: Project[];
   now: number;
   /** 同步进行中时禁止拖拽 */
   globalDisabled: boolean;
   pending: ReadonlySet<string>;
+  hiddenStatuses: ReadonlySet<ProjectStatus>;
   onSelect: (project: Project) => void;
   onStatusChange: (project: Project, status: ProjectStatus) => void;
+  onHideStatus: (status: ProjectStatus) => void;
+  onShowAllStatuses: () => void;
 }
 
 export function KanbanBoard({
@@ -127,8 +157,11 @@ export function KanbanBoard({
   now,
   globalDisabled,
   pending,
+  hiddenStatuses,
   onSelect,
   onStatusChange,
+  onHideStatus,
+  onShowAllStatuses,
 }: KanbanBoardProps) {
   const [activeProject, setActiveProject] = useState<Project | null>(null);
   const [dragWidth, setDragWidth] = useState(320);
@@ -149,6 +182,11 @@ export function KanbanBoard({
     if (pointerCollisions.length > 0) return pointerCollisions;
     return closestCorners(args);
   }, []);
+
+  const visibleStatuses = useMemo(
+    () => STATUS_ORDER.filter((status) => !hiddenStatuses.has(status)),
+    [hiddenStatuses],
+  );
 
   const grouped = useMemo(() => {
     const result: Record<ProjectStatus, Project[]> = {
@@ -202,25 +240,56 @@ export function KanbanBoard({
       onDragEnd={handleDragEnd}
       onDragCancel={finishDrag}
     >
-      <p className="mb-2.5 text-[11px] leading-4 text-faint xl:hidden">
-        左右滚动浏览 4 列 · 移动端长按卡片拖拽调整状态
-      </p>
-
-      <div className="kanban-scroll -mx-4 snap-x snap-proximity overflow-x-auto px-4 pb-3 sm:mx-0 sm:px-0 xl:overflow-x-visible">
-        <div className="grid min-w-[1120px] snap-start grid-cols-4 gap-3 sm:gap-4 xl:min-w-0">
-          {STATUS_ORDER.map((status) => (
-            <KanbanColumn
-              key={status}
-              status={status}
-              projects={grouped[status]}
-              now={now}
-              globalDisabled={globalDisabled}
-              pending={pending}
-              onOpen={handleOpen}
-            />
-          ))}
+      {visibleStatuses.length === 0 ? (
+        <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-surface/45 px-5 py-16 text-center">
+          <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-border bg-surface text-faint">
+            <EyeOff className="h-5 w-5" strokeWidth={1.8} aria-hidden />
+          </div>
+          <h2 className="mt-4 text-[16px] font-semibold tracking-[-0.015em] text-text">
+            所有状态已隐藏
+          </h2>
+          <p className="mt-2 max-w-sm text-[12.5px] leading-6 text-muted">
+            点击上方状态按钮或下方按钮，即可重新显示对应状态的项目。
+          </p>
+          <button
+            type="button"
+            onClick={onShowAllStatuses}
+            className="mt-5 inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-surface px-3.5 text-[12.5px] font-medium text-text transition-colors hover:border-accent/40"
+          >
+            <RotateCcw className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
+            全部显示
+          </button>
         </div>
-      </div>
+      ) : (
+        <>
+          <p className="mb-2.5 text-[11px] leading-4 text-faint xl:hidden">
+            左右滚动浏览 {visibleStatuses.length} 列 · 移动端长按卡片拖拽调整状态
+          </p>
+
+          <div className="kanban-scroll -mx-4 snap-x snap-proximity overflow-x-auto px-4 pb-3 sm:mx-0 sm:px-0 xl:overflow-x-visible">
+            <div
+              className={cn(
+                'grid snap-start gap-3 sm:gap-4 xl:min-w-0',
+                GRID_COLS[visibleStatuses.length],
+                BOARD_MIN_WIDTH[visibleStatuses.length],
+              )}
+            >
+              {visibleStatuses.map((status) => (
+                <KanbanColumn
+                  key={status}
+                  status={status}
+                  projects={grouped[status]}
+                  now={now}
+                  globalDisabled={globalDisabled}
+                  pending={pending}
+                  onOpen={handleOpen}
+                  onHide={onHideStatus}
+                />
+              ))}
+            </div>
+          </div>
+        </>
+      )}
 
       {mounted &&
         createPortal(

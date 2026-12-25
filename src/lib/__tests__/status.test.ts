@@ -5,11 +5,10 @@ import {
   applyStatusTopic,
   computeAutoStatus,
   detectManualStatus,
-  isStaleProject,
   statusFromTopic,
   type AutoStatusInput,
 } from '../status';
-import { buildSummary } from '../summary-template';
+import { generateProjectSummary } from '../summary-template';
 import type { Project } from '../types';
 
 const baseAuto: AutoStatusInput = {
@@ -22,14 +21,11 @@ const baseAuto: AutoStatusInput = {
   todo: null,
 };
 
-test('自动规则 1：已归档优先级最高，直接 done', () => {
+test('自动规则 1：已归档 或 Todo 总任务数 > 0 且全部完成 -> done（最高优先级）', () => {
   assert.equal(
     computeAutoStatus({ ...baseAuto, archived: true, daysSinceLastCommit: 100, empty: true }),
     'done',
   );
-});
-
-test('自动规则 2：Todo 总任务数 > 0 且全部完成 -> done', () => {
   assert.equal(
     computeAutoStatus({ ...baseAuto, todo: { completed: 5, total: 5 }, daysSinceLastCommit: 0 }),
     'done',
@@ -79,9 +75,9 @@ test('自动规则 3：提交数 <= 2 且创建 30 天内 -> idea，边界 30/31
   );
 });
 
-test('自动规则 4/5：最近提交 14 天内 -> active，超过 14 天 -> paused', () => {
-  assert.equal(computeAutoStatus({ ...baseAuto, daysSinceLastCommit: 14 }), 'active');
-  assert.equal(computeAutoStatus({ ...baseAuto, daysSinceLastCommit: 15 }), 'paused');
+test('自动规则 3/4：最近提交 7 天内 -> active，超过 7 天 -> paused', () => {
+  assert.equal(computeAutoStatus({ ...baseAuto, daysSinceLastCommit: 7 }), 'active');
+  assert.equal(computeAutoStatus({ ...baseAuto, daysSinceLastCommit: 8 }), 'paused');
   assert.equal(computeAutoStatus({ ...baseAuto, daysSinceLastCommit: 0 }), 'active');
   assert.equal(computeAutoStatus({ ...baseAuto, daysSinceLastCommit: null }), 'paused');
 });
@@ -133,8 +129,11 @@ test('applyStatusTopic：移除旧 status-*，保留其他标签并去重，追�
 function makeProject(overrides: Partial<Project> = {}): Project {
   return {
     id: 1,
+    instanceId: 'env-default',
+    instanceLabel: '默认实例 (.env)',
     owner: 'alice',
     name: 'demo',
+    displayName: null,
     fullName: 'alice/demo',
     description: '',
     htmlUrl: 'http://gitea.local/alice/demo',
@@ -203,7 +202,7 @@ test('applyStatusChange：自动状态可手动锁定为当前同一状态', () 
     autoStatus: 'active',
     manualStatus: null,
     topics: ['web'],
-    summary: buildSummary({
+    summary: generateProjectSummary({
       status: 'active',
       daysSinceLastCommit: 1,
       commitsLast7d: 3,
@@ -222,12 +221,4 @@ test('applyStatusChange：自动状态可手动锁定为当前同一状态', () 
   assert.equal(pinned.manualStatus, 'active');
   assert.deepEqual(pinned.topics, ['web', 'status-active']);
   assert.equal(pinned.summary, project.summary);
-});
-
-test('isStaleProject：仅 active 且超过 14 天未提交时为真', () => {
-  assert.equal(isStaleProject({ status: 'active', daysSinceLastCommit: 15 }), true);
-  assert.equal(isStaleProject({ status: 'active', daysSinceLastCommit: 14 }), false);
-  assert.equal(isStaleProject({ status: 'active', daysSinceLastCommit: null }), false);
-  assert.equal(isStaleProject({ status: 'paused', daysSinceLastCommit: 30 }), false);
-  assert.equal(isStaleProject({ status: 'done', daysSinceLastCommit: 30 }), false);
 });

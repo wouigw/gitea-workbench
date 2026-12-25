@@ -1,24 +1,16 @@
 'use client';
 
-import {
-  CircleCheck,
-  CirclePlay,
-  Layers,
-  TriangleAlert,
-  type LucideIcon,
-} from 'lucide-react';
+import { CircleCheck, CirclePlay, Layers, type LucideIcon } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { formatClock, formatRelativeTime } from '@/lib/format';
-import { isStaleProject } from '@/lib/status';
 import type { Project } from '@/lib/types';
 
-type Tone = 'neutral' | 'accent' | 'done' | 'warning';
+type Tone = 'neutral' | 'accent' | 'done';
 
 const TONE_ICON: Record<Tone, string> = {
   neutral: 'border-border bg-surface-2 text-muted',
   accent: 'border-accent/20 bg-accent/10 text-accent',
   done: 'border-st-done/20 bg-st-done/10 text-st-done',
-  warning: 'border-warning/25 bg-warning/10 text-warning',
 };
 
 function StatCard({
@@ -28,7 +20,6 @@ function StatCard({
   footnote,
   icon: Icon,
   tone,
-  highlight = false,
 }: {
   code: string;
   label: string;
@@ -36,15 +27,9 @@ function StatCard({
   footnote: string;
   icon: LucideIcon;
   tone: Tone;
-  highlight?: boolean;
 }) {
   return (
-    <div
-      className={cn(
-        'group relative overflow-hidden rounded-xl border bg-surface p-4 transition-colors duration-200 sm:p-5',
-        highlight ? 'border-warning/35' : 'border-border hover:border-border-strong',
-      )}
-    >
+    <div className="group relative overflow-hidden rounded-xl border border-border bg-surface p-4 transition-colors duration-200 hover:border-border-strong sm:p-5">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="eyebrow">{code}</p>
@@ -60,12 +45,7 @@ function StatCard({
         </span>
       </div>
 
-      <p
-        className={cn(
-          'mt-4 font-mono text-[32px] font-medium leading-none tracking-[-0.045em] tabular-nums',
-          highlight ? 'text-warning' : 'text-text',
-        )}
-      >
+      <p className="mt-4 font-mono text-[32px] font-medium leading-none tracking-[-0.045em] tabular-nums text-text">
         {value}
       </p>
 
@@ -88,7 +68,6 @@ export function OverviewStats({ projects, syncedAt, now }: OverviewStatsProps) {
   const paused = projects.filter((project) => project.status === 'paused').length;
   const activeProjects = projects.filter((project) => project.status === 'active');
   const doneProjects = projects.filter((project) => project.status === 'done');
-  const staleCount = projects.filter(isStaleProject).length;
 
   const manualActive = activeProjects.filter((project) => project.manual).length;
   const autoActive = activeProjects.length - manualActive;
@@ -101,7 +80,6 @@ export function OverviewStats({ projects, syncedAt, now }: OverviewStatsProps) {
     footnote: string;
     icon: LucideIcon;
     tone: Tone;
-    highlight?: boolean;
   }> = [
     {
       code: 'TOTAL REPOS',
@@ -130,16 +108,6 @@ export function OverviewStats({ projects, syncedAt, now }: OverviewStatsProps) {
         doneProjects.length === 0 ? '尚无完结项目' : `其中 ${archivedDone} 个已在 Gitea 归档`,
       icon: CircleCheck,
       tone: 'done',
-    },
-    {
-      code: 'STALE > 14D',
-      label: '吃灰预警',
-      value: staleCount,
-      footnote:
-        staleCount > 0 ? '进行中但超过 14 天未提交' : '暂无吃灰项目，节奏良好',
-      icon: TriangleAlert,
-      tone: 'warning',
-      highlight: staleCount > 0,
     },
   ];
 
@@ -175,7 +143,7 @@ export function OverviewStats({ projects, syncedAt, now }: OverviewStatsProps) {
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 lg:gap-4">
           {cards.map((card) => (
             <StatCard key={card.code} {...card} />
           ))}

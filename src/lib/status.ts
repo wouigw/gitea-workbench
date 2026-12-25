@@ -1,4 +1,4 @@
-import { buildSummary } from './summary-template';
+import { generateProjectSummary } from './summary-template';
 import {
   PROJECT_STATUSES,
   type Project,
@@ -97,14 +97,6 @@ export function applyStatusTopic(topics: readonly string[], target: ProjectStatu
   return result;
 }
 
-export function isStaleProject(project: Pick<Project, 'status' | 'daysSinceLastCommit'>): boolean {
-  return (
-    project.status === 'active' &&
-    project.daysSinceLastCommit !== null &&
-    project.daysSinceLastCommit > 14
-  );
-}
-
 export interface AutoStatusInput {
   archived: boolean;
   empty: boolean;
@@ -117,12 +109,11 @@ export interface AutoStatusInput {
 }
 
 /**
- * 自动识别规则（按优先级从上到下）：
- * 1. 仓库已归档 -> done
- * 2. 检测到 Todo 且总任务数 > 0、完成率 100% -> done
- * 3. 仓库为空，或总提交数 <= 2 且创建时间在 30 天内 -> idea
- * 4. 最近一次提交距今 <= 14 天 -> active
- * 5. 最近一次提交距今 > 14 天 -> paused
+ * 自动识别规则（无 status-* 标签时，按优先级从上到下严格匹配）：
+ * 1. 仓库已归档，或检测到 Todo 且总任务数 > 0、完成率 100% -> done
+ * 2. 仓库为空，或总提交数 <= 2 且创建时间在 30 天内 -> idea
+ * 3. 未完结，且最近一次提交距今 <= 7 天 -> active
+ * 4. 未完结，且最近一次提交距今 > 7 天（含无提交记录）-> paused
  */
 export function computeAutoStatus(input: AutoStatusInput): ProjectStatus {
   const {
@@ -135,14 +126,12 @@ export function computeAutoStatus(input: AutoStatusInput): ProjectStatus {
     todo,
   } = input;
 
-  if (archived) return 'done';
-
-  if (todo && todo.total > 0 && todo.completed >= todo.total) return 'done';
+  if (archived || (todo && todo.total > 0 && todo.completed >= todo.total)) return 'done';
 
   const createdWithin30Days = daysSinceCreation !== null && daysSinceCreation <= 30;
   if (empty || (commitsKnown && totalCommits <= 2 && createdWithin30Days)) return 'idea';
 
-  if (daysSinceLastCommit !== null && daysSinceLastCommit <= 14) return 'active';
+  if (daysSinceLastCommit !== null && daysSinceLastCommit <= 7) return 'active';
 
   return 'paused';
 }
@@ -160,7 +149,7 @@ export function applyStatusChange(project: Project, target: ProjectStatus | null
     manualStatus: target,
     status,
     topics: applyStatusTopic(project.topics, target),
-    summary: buildSummary({
+    summary: generateProjectSummary({
       status,
       daysSinceLastCommit: project.daysSinceLastCommit,
       commitsLast7d: project.commitsLast7d,

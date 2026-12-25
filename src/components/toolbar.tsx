@@ -1,24 +1,20 @@
 'use client';
 
-import { Columns3, List, Search, TriangleAlert, X } from 'lucide-react';
+import { Columns3, Eye, EyeOff, List, RotateCcw, Search, X } from 'lucide-react';
+import { StatusDot } from '@/components/status-pill';
 import { cn } from '@/lib/cn';
-import type { StatusFilter, ViewMode } from '@/lib/types';
-
-const FILTER_OPTIONS: Array<{ value: StatusFilter; label: string }> = [
-  { value: 'all', label: '全部' },
-  { value: 'manual', label: '仅手动' },
-  { value: 'auto', label: '仅自动' },
-  { value: 'stale', label: '吃灰预警' },
-];
+import { STATUS_META, STATUS_ORDER } from '@/lib/status';
+import type { ProjectStatus, ViewMode } from '@/lib/types';
 
 interface ToolbarProps {
   query: string;
   onQueryChange: (value: string) => void;
-  filter: StatusFilter;
-  onFilterChange: (value: StatusFilter) => void;
+  hiddenStatuses: readonly ProjectStatus[];
+  onToggleStatusHidden: (status: ProjectStatus) => void;
+  onShowAllStatuses: () => void;
+  statusCounts: Record<ProjectStatus, number>;
   view: ViewMode;
   onViewChange: (value: ViewMode) => void;
-  counts: Record<StatusFilter, number>;
   totalCount: number;
   filteredCount: number;
 }
@@ -26,18 +22,22 @@ interface ToolbarProps {
 export function Toolbar({
   query,
   onQueryChange,
-  filter,
-  onFilterChange,
+  hiddenStatuses,
+  onToggleStatusHidden,
+  onShowAllStatuses,
+  statusCounts,
   view,
   onViewChange,
-  counts,
   totalCount,
   filteredCount,
 }: ToolbarProps) {
+  const hiddenSet = new Set(hiddenStatuses);
+  const hasHidden = hiddenStatuses.length > 0;
+
   return (
     <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
       <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center">
-        <div className="relative w-full sm:w-[230px] xl:w-[300px]">
+        <div className="relative w-full sm:w-[230px] xl:w-[280px]">
           <Search
             className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-faint"
             strokeWidth={1.9}
@@ -55,7 +55,7 @@ export function Toolbar({
                 onQueryChange('');
               }
             }}
-            placeholder="搜索仓库名、描述或标签…"
+            placeholder="搜索项目名、描述或标签…"
             aria-label="搜索项目"
             autoComplete="off"
             spellCheck={false}
@@ -81,45 +81,54 @@ export function Toolbar({
         <div
           className="flex flex-wrap items-center gap-1 rounded-xl border border-border bg-surface p-1"
           role="group"
-          aria-label="筛选项目"
+          aria-label="显示或隐藏各状态的项目"
         >
-          {FILTER_OPTIONS.map((option) => {
-            const active = filter === option.value;
+          {STATUS_ORDER.map((status) => {
+            const hidden = hiddenSet.has(status);
             return (
               <button
-                key={option.value}
+                key={status}
                 type="button"
-                aria-pressed={active}
-                onClick={() => onFilterChange(option.value)}
+                aria-pressed={!hidden}
+                aria-label={`${hidden ? '显示' : '隐藏'}${STATUS_META[status].label}状态的项目`}
+                title={
+                  hidden
+                    ? `点击显示「${STATUS_META[status].label}」状态的项目`
+                    : `点击隐藏「${STATUS_META[status].label}」状态的项目`
+                }
+                onClick={() => onToggleStatusHidden(status)}
                 className={cn(
                   'inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-[12px] font-medium transition-colors',
-                  active
-                    ? 'bg-surface-3 text-text shadow-[inset_0_0_0_1px_rgb(var(--border-strong))]'
+                  hidden
+                    ? 'text-faint line-through opacity-60 hover:bg-surface-2 hover:text-muted'
                     : 'text-muted hover:bg-surface-2 hover:text-text',
                 )}
               >
-                {option.value === 'stale' && (
-                  <TriangleAlert
-                    className={cn(
-                      'h-3 w-3',
-                      counts.stale > 0 ? 'text-warning' : 'text-faint',
-                    )}
-                    strokeWidth={2.1}
-                    aria-hidden
-                  />
-                )}
-                {option.label}
-                <span
-                  className={cn(
-                    'font-mono text-[10px] tabular-nums',
-                    active ? 'text-muted' : 'text-faint',
-                  )}
-                >
-                  {counts[option.value]}
+                <StatusDot status={status} />
+                {STATUS_META[status].label}
+                <span className="font-mono text-[10px] tabular-nums text-faint">
+                  {statusCounts[status]}
                 </span>
+                {hidden ? (
+                  <EyeOff className="h-3 w-3" strokeWidth={1.9} aria-hidden />
+                ) : (
+                  <Eye className="h-3 w-3 opacity-60" strokeWidth={1.8} aria-hidden />
+                )}
               </button>
             );
           })}
+
+          {hasHidden && (
+            <button
+              type="button"
+              onClick={onShowAllStatuses}
+              title="恢复显示全部状态的项目"
+              className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-border bg-surface-2 px-2 text-[11.5px] font-medium text-muted transition-colors hover:border-accent/40 hover:text-text"
+            >
+              <RotateCcw className="h-3 w-3" strokeWidth={1.9} aria-hidden />
+              全部显示
+            </button>
+          )}
         </div>
       </div>
 

@@ -11,7 +11,10 @@ services:
       GITEA_URL: ${GITEA_URL:-}
       GITEA_TOKEN: ${GITEA_TOKEN:-}
       CACHE_TTL_SECONDS: ${CACHE_TTL_SECONDS:-300}
+      WORKBENCH_DATA_DIR: /app/data
       TZ: Asia/Shanghai
+    volumes:
+      - ./data:/app/data
     extra_hosts:
       - "host.docker.internal:host-gateway"
     healthcheck:

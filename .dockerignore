@@ -12,6 +12,7 @@ Dockerfile
 docker-compose.yml
 README.md
 .tmp
+data
 test-results
 playwright-report
 .workbuddy-ai

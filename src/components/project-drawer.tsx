@@ -5,7 +5,6 @@ import {
   Circle,
   CircleCheck,
   ExternalLink,
-  FileCode2,
   FileText,
   GitCommitHorizontal,
   LoaderCircle,
@@ -202,6 +201,7 @@ export function ProjectDrawer({
   const visibleTopics = project.topics.filter((topic) => !isStatusTopic(topic));
   const todo = project.todo;
   const hasReadme = Boolean(project.readme && project.readme.trim());
+  const platformLabel = project.instanceLabel || '平台';
   const readmeUrl = buildRepoFileUrl(project, 'README.md');
   const commitsUrl = buildRepoCommitsUrl(project);
 
@@ -260,7 +260,7 @@ export function ProjectDrawer({
               className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-[12.5px] font-medium text-muted transition-colors hover:border-border-strong hover:text-text"
             >
               <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.9} aria-hidden />
-              在 Gitea 打开
+              在 {platformLabel} 打开
             </a>
           </div>
 
@@ -332,7 +332,7 @@ export function ProjectDrawer({
               {pending && (
                 <span className="inline-flex items-center gap-1.5 text-[11px] text-faint">
                   <LoaderCircle className="h-3 w-3 animate-spin" strokeWidth={2} aria-hidden />
-                  正在写回 Gitea…
+                  正在写回平台…
                 </span>
               )}
             </div>
@@ -424,15 +424,6 @@ export function ProjectDrawer({
                   title="近况总结"
                   english="Template Summary"
                   id="drawer-summary-heading"
-                  action={
-                    <span
-                      title="由后端确定性模板引擎生成，不调用任何 AI / LLM"
-                      className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-border bg-surface px-2 py-1 text-[10px] leading-none text-faint"
-                    >
-                      <FileCode2 className="h-3 w-3" strokeWidth={1.8} aria-hidden />
-                      模板生成 · 无 AI
-                    </span>
-                  }
                 />
 
                 <div className="rounded-xl border border-accent/20 bg-accent/[0.045] p-4 sm:p-5">
@@ -455,7 +446,7 @@ export function ProjectDrawer({
                 </div>
               </section>
 
-              {/* 02 README：紧随总结，支持直达 Gitea */}
+              {/* 02 README：紧随总结，支持直达对应平台 */}
               <section aria-labelledby="drawer-readme-heading">
                 <SectionHeading
                   index="02"
@@ -468,11 +459,11 @@ export function ProjectDrawer({
                         href={readmeUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        title="在 Gitea 中查看 README.md"
+                        title={`在 ${platformLabel} 中查看 README.md`}
                         className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-border bg-surface px-2 text-[11px] font-medium leading-none text-muted transition-colors hover:border-accent/40 hover:text-text"
                       >
-                        <span className="sm:hidden">Gitea 查看</span>
-                        <span className="hidden sm:inline">在 Gitea 查看 README</span>
+                        <span className="sm:hidden">{platformLabel} 查看</span>
+                        <span className="hidden sm:inline">在 {platformLabel} 查看 README</span>
                         <ExternalLink className="h-3 w-3" strokeWidth={1.9} aria-hidden />
                       </a>
                     ) : (
@@ -587,7 +578,7 @@ export function ProjectDrawer({
               )}
             </div>
           ) : (
-            /* 最近提交 Tab：每条提交均可直达 Gitea */
+            /* 最近提交 Tab：每条提交均可直达对应平台 */
             <section aria-labelledby="drawer-commits-heading">
               <SectionHeading
                 index="01"
@@ -600,7 +591,7 @@ export function ProjectDrawer({
                       href={commitsUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      title="在 Gitea 中查看完整提交历史"
+                      title={`在 ${platformLabel} 中查看完整提交历史`}
                       className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-border bg-surface px-2 text-[11px] font-medium leading-none text-muted transition-colors hover:border-accent/40 hover:text-text"
                     >
                       查看全部提交
@@ -632,8 +623,8 @@ export function ProjectDrawer({
                               href={commitUrl}
                               target="_blank"
                               rel="noopener noreferrer"
-                              title="在 Gitea 中查看该提交"
-                              aria-label={`在 Gitea 中查看提交 ${commit.shortSha}：${commit.message}`}
+                              title={`在 ${platformLabel} 中查看该提交`}
+                              aria-label={`在 ${platformLabel} 中查看提交 ${commit.shortSha}：${commit.message}`}
                               className="group flex items-start gap-3 px-4 py-3.5 transition-colors hover:bg-surface-2/70 focus-visible:bg-surface-2/70 sm:gap-3.5 sm:px-5"
                             >
                               <span
@@ -673,7 +664,7 @@ export function ProjectDrawer({
                   </div>
 
                   <p className="mt-3 text-[11.5px] leading-5 text-faint">
-                    展示最近 {project.commits.length} 条提交，点击任意一条可在 Gitea 中查看完整 Diff。
+                    展示最近 {project.commits.length} 条提交，点击任意一条可在 {platformLabel} 中查看完整 Diff。
                   </p>
                 </>
               )}

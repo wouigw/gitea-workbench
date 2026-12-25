@@ -3,11 +3,11 @@
 import { useDraggable } from '@dnd-kit/core';
 import { Clock3, ExternalLink } from 'lucide-react';
 import type { KeyboardEvent, MouseEvent } from 'react';
-import { LanguageLabel, ModeBadge, StaleBadge } from '@/components/badges';
+import { LanguageLabel, ModeBadge } from '@/components/badges';
+import { ProjectDisplayName } from '@/components/project-name';
 import { TodoProgress } from '@/components/todo-progress';
 import { cn } from '@/lib/cn';
 import { formatDateTime, formatRelativeTime } from '@/lib/format';
-import { isStaleProject } from '@/lib/status';
 import type { Project } from '@/lib/types';
 
 interface CardBodyProps {
@@ -17,20 +17,18 @@ interface CardBodyProps {
 }
 
 function CardBody({ project, now, overlay = false }: CardBodyProps) {
-  const stale = isStaleProject(project);
-
   return (
     <>
       <div className="flex items-start justify-between gap-2">
-        <h3
-          className="min-w-0 flex-1 truncate pt-0.5 text-[14px] font-semibold leading-5 tracking-[-0.01em] text-text"
-          title={project.fullName}
-        >
-          {project.name}
-        </h3>
+        <ProjectDisplayName project={project} titleClassName="pt-0.5 text-[14px] leading-5" />
         <div className="flex shrink-0 flex-wrap justify-end gap-1">
+          <span
+            title={`来自实例：${project.instanceLabel}`}
+            className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-border bg-surface-2 px-1.5 py-0.5 text-[10px] font-medium leading-none text-muted"
+          >
+            {project.instanceLabel}
+          </span>
           <ModeBadge manual={project.manual} />
-          {stale && <StaleBadge />}
         </div>
       </div>
 

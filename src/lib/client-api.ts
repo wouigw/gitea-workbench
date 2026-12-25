@@ -3,6 +3,8 @@ import type {
   Project,
   ProjectsPayload,
   ProjectStatus,
+  SettingsPayload,
+  SettingsSaveInput,
   StatusUpdateResponse,
 } from './types';
 
@@ -58,23 +60,37 @@ async function requestJson<T>(input: string, init?: RequestInit): Promise<T> {
   return payload as T;
 }
 
-export function fetchProjects(): Promise<ProjectsPayload> {
-  return requestJson('/api/projects');
+export function fetchProjects(instanceId?: string | null): Promise<ProjectsPayload> {
+  const query = instanceId ? `?instanceId=${encodeURIComponent(instanceId)}` : '';
+  return requestJson(`/api/projects${query}`);
 }
 
-export function forceSync(): Promise<ProjectsPayload> {
-  return requestJson('/api/sync', { method: 'POST' });
+export function forceSync(instanceId?: string | null): Promise<ProjectsPayload> {
+  const query = instanceId ? `?instanceId=${encodeURIComponent(instanceId)}` : '';
+  return requestJson(`/api/sync${query}`, { method: 'POST' });
 }
 
 export function updateProjectStatus(
-  project: Pick<Project, 'owner' | 'name'>,
+  project: Pick<Project, 'owner' | 'name' | 'instanceId'>,
   status: ProjectStatus | null,
 ): Promise<StatusUpdateResponse> {
   const owner = encodeURIComponent(project.owner);
   const repo = encodeURIComponent(project.name);
   return requestJson(`/api/projects/${owner}/${repo}/status`, {
     method: 'PATCH',
-    body: JSON.stringify({ status }),
+    body: JSON.stringify({ status, instanceId: project.instanceId }),
+  });
+}
+
+export function fetchSettings(instanceId?: string | null): Promise<SettingsPayload> {
+  const query = instanceId ? `?instanceId=${encodeURIComponent(instanceId)}` : '';
+  return requestJson(`/api/settings${query}`);
+}
+
+export function saveSettings(settings: SettingsSaveInput): Promise<SettingsPayload> {
+  return requestJson('/api/settings', {
+    method: 'PUT',
+    body: JSON.stringify(settings),
   });
 }
 

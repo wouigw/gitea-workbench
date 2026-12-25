@@ -27,6 +27,9 @@ yarn-error.log*
 .env.*
 !.env.example
 
+# local settings (persisted workbench preferences)
+/data/
+
 # local verification artifacts
 /.tmp/
 /test-results/

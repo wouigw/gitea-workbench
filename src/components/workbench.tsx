@@ -11,28 +11,46 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppHeader } from '@/components/app-header';
 import { KanbanBoard } from '@/components/kanban-board';
-import { ListView } from '@/components/list-view';
+import { ListView, type ListStatusFilter } from '@/components/list-view';
 import { OverviewStats } from '@/components/overview-stats';
 import { ProjectDrawer } from '@/components/project-drawer';
+import { SettingsView } from '@/components/settings-view';
 import { Toaster, type ToastItem, type ToastTone } from '@/components/toaster';
 import { Toolbar } from '@/components/toolbar';
 import { useNow } from '@/hooks/use-now';
 import {
   describeError,
   fetchProjects,
+  fetchSettings,
   forceSync,
+  saveSettings,
   toErrorInfo,
   updateProjectStatus,
 } from '@/lib/client-api';
 import { cn } from '@/lib/cn';
-import { STATUS_META, applyStatusChange, isStaleProject } from '@/lib/status';
+import { STATUS_META, applyStatusChange, isProjectStatus } from '@/lib/status';
 import type {
   Project,
   ProjectsPayload,
   ProjectStatus,
-  StatusFilter,
+  SettingsPayload,
+  SettingsSaveInput,
   ViewMode,
 } from '@/lib/types';
+
+const HIDDEN_STATUSES_KEY = 'gitea-workbench:hidden-statuses';
+
+function readHiddenStatuses(): ProjectStatus[] {
+  try {
+    const raw = window.localStorage.getItem(HIDDEN_STATUSES_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return Array.from(new Set(parsed.filter(isProjectStatus)));
+  } catch {
+    return [];
+  }
+}
 
 interface ErrorInfo {
   message: string;
@@ -282,19 +300,56 @@ export function Workbench() {
   const [error, setError] = useState<ErrorInfo | null>(null);
 
   const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState<StatusFilter>('all');
   const [view, setView] = useState<ViewMode>('board');
   const [selectedFullName, setSelectedFullName] = useState<string | null>(null);
+
+  // 隐藏与恢复共用同一份状态，并持久化，保证刷新与视图切换后一致
+  const [hiddenStatuses, setHiddenStatuses] = useState<ProjectStatus[]>(() => readHiddenStatuses());
+  const [listStatusFilter, setListStatusFilter] = useState<ListStatusFilter>('all');
 
   const [pendingList, setPendingList] = useState<string[]>([]);
   const pendingRef = useRef<Set<string>>(new Set());
   const syncingRef = useRef(false);
+
+  const [settingsPayload, setSettingsPayload] = useState<SettingsPayload | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsSaving, setSettingsSaving] = useState(false);
+  /** 当前查看的实例 id；null 表示全部实例聚合 */
+  const [activeInstanceId, setActiveInstanceId] = useState<string | null>(null);
+  const activeInstanceIdRef = useRef<string | null>(null);
+  /** 按实例缓存已拉取的项目数据，切换平台时优先读缓存，不立即触发同步 */
+  const projectsCacheRef = useRef<Map<string, ProjectsPayload>>(new Map());
+
+  function chooseInstance(nextId: string | null) {
+    activeInstanceIdRef.current = nextId;
+    setActiveInstanceId(nextId);
+  }
+
+  function cacheProjects(id: string | null, payload: ProjectsPayload) {
+    projectsCacheRef.current.set(id ?? '__all__', payload);
+  }
 
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const toastIdRef = useRef(0);
 
   const now = useNow(30_000);
   const pending = useMemo(() => new Set(pendingList), [pendingList]);
+  const hiddenSet = useMemo(() => new Set(hiddenStatuses), [hiddenStatuses]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(HIDDEN_STATUSES_KEY, JSON.stringify(hiddenStatuses));
+    } catch {
+      // 存储不可用时仅保留本次会话内的隐藏状态
+    }
+  }, [hiddenStatuses]);
+
+  // 若列表筛选的状态被隐藏，则回退到「全部状态」，避免筛选与隐藏状态相互矛盾
+  useEffect(() => {
+    if (listStatusFilter !== 'all' && hiddenSet.has(listStatusFilter)) {
+      setListStatusFilter('all');
+    }
+  }, [hiddenSet, listStatusFilter]);
 
   const pushToast = useCallback((tone: ToastTone, message: string) => {
     const id = (toastIdRef.current += 1);
@@ -322,11 +377,23 @@ export function Workbench() {
   const loadInitial = useCallback(async (isCancelled?: () => boolean) => {
     setInitialLoading(true);
     try {
-      const payload: ProjectsPayload = await fetchProjects();
+      const settings = await fetchSettings();
+      const initialInstanceId =
+        settings.settings.activeInstanceId &&
+        settings.instances.some((item) => item.id === settings.settings.activeInstanceId)
+          ? settings.settings.activeInstanceId
+          : null;
+      const payload = await fetchProjects(initialInstanceId);
       if (isCancelled?.()) return;
+      chooseInstance(initialInstanceId);
+      cacheProjects(initialInstanceId, payload);
       setProjects(payload.projects);
       setSyncedAt(payload.syncedAt);
+      setSettingsPayload(settings);
       setError(null);
+      if (payload.needsSetup || settings.needsSetup) {
+        setSettingsOpen(true);
+      }
     } catch (caught) {
       if (isCancelled?.()) return;
       setError(toErrorInfo(caught));
@@ -386,7 +453,10 @@ export function Workbench() {
     setSyncing(true);
 
     try {
-      const payload = await forceSync();
+      const targetId = activeInstanceIdRef.current;
+      const payload = await forceSync(targetId);
+      cacheProjects(targetId, payload);
+      if (activeInstanceIdRef.current !== targetId) return;
       setProjects(payload.projects);
       setSyncedAt(payload.syncedAt);
       setError(null);
@@ -399,6 +469,107 @@ export function Workbench() {
     } finally {
       syncingRef.current = false;
       setSyncing(false);
+    }
+  }
+
+  const loadSettings = useCallback(async () => {
+    try {
+      setSettingsPayload(await fetchSettings());
+    } catch {
+      // 设置读取失败不阻塞主界面，保留默认自动更新策略
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadSettings();
+  }, [loadSettings]);
+
+  // 按设定的间隔由服务器后台自动同步；每次自动同步都给出一个小提示
+  const autoRefreshSeconds = settingsPayload?.settings.autoRefreshSeconds ?? 0;
+  useEffect(() => {
+    if (autoRefreshSeconds <= 0) return;
+    const timer = window.setInterval(() => {
+      if (syncingRef.current || pendingRef.current.size > 0) return;
+      syncingRef.current = true;
+      setSyncing(true);
+      const targetId = activeInstanceIdRef.current;
+      void forceSync(targetId)
+        .then((payload) => {
+          cacheProjects(targetId, payload);
+          if (activeInstanceIdRef.current !== targetId) return;
+          setProjects(payload.projects);
+          setSyncedAt(payload.syncedAt);
+          setError(null);
+          setInitialLoading(false);
+          pushToast('info', `已自动同步后台数据，共 ${payload.projects.length} 个仓库。`);
+        })
+        .catch(() => {
+          pushToast('info', '本次后台自动同步未成功，稍后将自动重试。');
+        })
+        .finally(() => {
+          syncingRef.current = false;
+          setSyncing(false);
+        });
+    }, autoRefreshSeconds * 1000);
+    return () => window.clearInterval(timer);
+  }, [autoRefreshSeconds, pushToast]);
+
+  async function handleSaveSettings(settings: SettingsSaveInput) {
+    setSettingsSaving(true);
+    try {
+      const payload = await saveSettings(settings);
+      setSettingsPayload(payload);
+      const nextInstanceId =
+        payload.settings.activeInstanceId && payload.instances.some((i) => i.id === payload.settings.activeInstanceId)
+          ? payload.settings.activeInstanceId
+          : null;
+      chooseInstance(nextInstanceId);
+      setSettingsOpen(false);
+      // 设置保存后服务端已清缓存，立即重新拉取以应用连接仓库变更
+      try {
+        const projectsPayload = await fetchProjects(nextInstanceId);
+        cacheProjects(nextInstanceId, projectsPayload);
+        setProjects(projectsPayload.projects);
+        setSyncedAt(projectsPayload.syncedAt);
+        setError(null);
+        pushToast('success', '设置已保存并同步。');
+      } catch {
+        pushToast('info', '设置已保存，但拉取项目失败，请稍后重试同步。');
+      }
+      setInitialLoading(false);
+    } catch (caught) {
+      pushToast('error', `保存设置失败：${describeError(caught)}`);
+    } finally {
+      setSettingsSaving(false);
+    }
+  }
+
+  async function handleInstanceSwitch(nextId: string | null) {
+    chooseInstance(nextId);
+    // 优先从已缓存数据读取，切换平台不立即触发同步
+    const cached = projectsCacheRef.current.get(nextId ?? '__all__');
+    if (cached) {
+      setProjects(cached.projects);
+      setSyncedAt(cached.syncedAt);
+      setError(null);
+      setInitialLoading(false);
+      return;
+    }
+
+    setInitialLoading(true);
+    try {
+      // 缓存未命中时仅读取服务端缓存，不执行强制同步
+      const payload = await fetchProjects(nextId);
+      if (activeInstanceIdRef.current !== nextId) return;
+      cacheProjects(nextId, payload);
+      setProjects(payload.projects);
+      setSyncedAt(payload.syncedAt);
+      setError(null);
+    } catch (caught) {
+      if (activeInstanceIdRef.current !== nextId) return;
+      setError(toErrorInfo(caught));
+    } finally {
+      if (activeInstanceIdRef.current === nextId) setInitialLoading(false);
     }
   }
 
@@ -449,45 +620,65 @@ export function Workbench() {
     }
   }
 
-  const counts = useMemo<Record<StatusFilter, number>>(
-    () => ({
-      all: projects.length,
-      manual: projects.filter((project) => project.manual).length,
-      auto: projects.filter((project) => !project.manual).length,
-      stale: projects.filter(isStaleProject).length,
-    }),
-    [projects],
-  );
-
-  const filteredProjects = useMemo(() => {
+  // 先按隐藏状态与搜索关键词过滤；列表模式再按所选状态过滤
+  const baseFiltered = useMemo(() => {
     const keyword = query.trim().toLowerCase();
 
     return projects.filter((project) => {
-      if (filter === 'manual' && !project.manual) return false;
-      if (filter === 'auto' && project.manual) return false;
-      if (filter === 'stale' && !isStaleProject(project)) return false;
+      if (hiddenSet.has(project.status)) return false;
 
       if (!keyword) return true;
       const haystack = [
+        project.displayName,
         project.name,
         project.fullName,
         project.description,
         ...project.topics,
       ]
+        .filter(Boolean)
         .join(' ')
         .toLowerCase();
       return haystack.includes(keyword);
     });
-  }, [projects, filter, query]);
+  }, [projects, hiddenSet, query]);
+
+  const statusCounts = useMemo<Record<ProjectStatus, number>>(
+    () => ({
+      idea: baseFiltered.filter((project) => project.status === 'idea').length,
+      active: baseFiltered.filter((project) => project.status === 'active').length,
+      paused: baseFiltered.filter((project) => project.status === 'paused').length,
+      done: baseFiltered.filter((project) => project.status === 'done').length,
+    }),
+    [baseFiltered],
+  );
+
+  const filteredProjects = useMemo(() => {
+    if (view === 'list' && listStatusFilter !== 'all') {
+      return baseFiltered.filter((project) => project.status === listStatusFilter);
+    }
+    return baseFiltered;
+  }, [baseFiltered, view, listStatusFilter]);
 
   const selectedProject =
     projects.find((project) => project.fullName === selectedFullName) ?? null;
 
   const showError = !initialLoading && error !== null && projects.length === 0;
 
+  function toggleStatusHidden(status: ProjectStatus) {
+    setHiddenStatuses((previous) =>
+      previous.includes(status)
+        ? previous.filter((item) => item !== status)
+        : [...previous, status],
+    );
+  }
+
+  function showAllStatuses() {
+    setHiddenStatuses([]);
+  }
+
   function resetFilters() {
     setQuery('');
-    setFilter('all');
+    setListStatusFilter('all');
   }
 
   return (
@@ -498,6 +689,10 @@ export function Workbench() {
           syncing={syncing}
           syncDisabled={initialLoading || syncing || pendingList.length > 0}
           onSync={() => void handleSync()}
+          onOpenSettings={() => setSettingsOpen(true)}
+          instances={settingsPayload?.instances ?? []}
+          activeInstanceId={activeInstanceId}
+          onInstanceSwitch={(id) => void handleInstanceSwitch(id)}
           now={now}
         />
 
@@ -513,11 +708,12 @@ export function Workbench() {
               <Toolbar
                 query={query}
                 onQueryChange={setQuery}
-                filter={filter}
-                onFilterChange={setFilter}
+                hiddenStatuses={hiddenStatuses}
+                onToggleStatusHidden={toggleStatusHidden}
+                onShowAllStatuses={showAllStatuses}
+                statusCounts={statusCounts}
                 view={view}
                 onViewChange={setView}
-                counts={counts}
                 totalCount={projects.length}
                 filteredCount={filteredProjects.length}
               />
@@ -526,7 +722,7 @@ export function Workbench() {
             <div className="mt-5">
               {projects.length === 0 ? (
                 <EmptyRepos onSync={() => void handleSync()} syncing={syncing} />
-              ) : filteredProjects.length === 0 ? (
+              ) : query.trim() && baseFiltered.length === 0 ? (
                 <NoMatches onReset={resetFilters} />
               ) : view === 'board' ? (
                 <KanbanBoard
@@ -534,11 +730,22 @@ export function Workbench() {
                   now={now}
                   globalDisabled={syncing}
                   pending={pending}
+                  hiddenStatuses={hiddenSet}
                   onSelect={handleOpenDrawer}
                   onStatusChange={(project, status) => void handleStatusChange(project, status)}
+                  onHideStatus={toggleStatusHidden}
+                  onShowAllStatuses={showAllStatuses}
                 />
               ) : (
-                <ListView projects={filteredProjects} now={now} onSelect={handleOpenDrawer} />
+                <ListView
+                  projects={filteredProjects}
+                  now={now}
+                  statusFilter={listStatusFilter}
+                  onStatusFilterChange={setListStatusFilter}
+                  statusCounts={statusCounts}
+                  hiddenStatuses={hiddenSet}
+                  onSelect={handleOpenDrawer}
+                />
               )}
             </div>
 
@@ -558,6 +765,16 @@ export function Workbench() {
           now={now}
           onClose={handleCloseDrawer}
           onStatusChange={(project, status) => void handleStatusChange(project, status)}
+        />
+      )}
+
+      {settingsOpen && settingsPayload && (
+        <SettingsView
+          key={settingsPayload.instances.map((i) => i.id).join(',') + ':' + settingsPayload.settings.autoRefreshSeconds}
+          payload={settingsPayload}
+          saving={settingsSaving}
+          onClose={() => setSettingsOpen(false)}
+          onSave={(settings) => void handleSaveSettings(settings)}
         />
       )}
 

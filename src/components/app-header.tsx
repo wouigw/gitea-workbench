@@ -1,8 +1,9 @@
 'use client';
 
-import { GitBranch, RefreshCw } from 'lucide-react';
+import { GitBranch, Layers3, RefreshCw, Settings2 } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { formatClock, formatDateTime, formatRelativeTime } from '@/lib/format';
+import type { InstanceView } from '@/lib/types';
 import { ThemeToggle } from './theme-toggle';
 
 interface AppHeaderProps {
@@ -10,10 +11,24 @@ interface AppHeaderProps {
   syncing: boolean;
   syncDisabled: boolean;
   onSync: () => void;
+  onOpenSettings: () => void;
+  instances: InstanceView[];
+  activeInstanceId: string | null;
+  onInstanceSwitch: (id: string | null) => void;
   now: number;
 }
 
-export function AppHeader({ syncedAt, syncing, syncDisabled, onSync, now }: AppHeaderProps) {
+export function AppHeader({
+  syncedAt,
+  syncing,
+  syncDisabled,
+  onSync,
+  onOpenSettings,
+  instances,
+  activeInstanceId,
+  onInstanceSwitch,
+  now,
+}: AppHeaderProps) {
   const syncLabel = syncing
     ? '正在同步…'
     : syncedAt
@@ -41,6 +56,29 @@ export function AppHeader({ syncedAt, syncing, syncDisabled, onSync, now }: AppH
             </p>
           </div>
         </div>
+
+        {instances.length > 0 && (
+          <div className="flex min-w-0 items-center">
+            <div className="inline-flex h-9 min-w-0 items-center gap-1.5 rounded-lg border border-border bg-surface pl-2.5 pr-1.5 text-muted">
+              <Layers3 className="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={1.9} aria-hidden />
+              <span className="eyebrow hidden shrink-0 lg:inline">平台切换</span>
+              <select
+                aria-label="平台切换"
+                value={activeInstanceId ?? ''}
+                onChange={(event) => onInstanceSwitch(event.target.value || null)}
+                title="切换平台"
+                className="h-full max-w-[130px] min-w-0 cursor-pointer bg-transparent pr-1 text-[12px] font-medium text-text focus:outline-none sm:max-w-[188px]"
+              >
+                <option value="">全部平台（聚合）</option>
+                {instances.map((instance) => (
+                  <option key={instance.id} value={instance.id}>
+                    {instance.label} · {instance.platform === 'github' ? 'GitHub' : 'Gitea'}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        )}
 
         <div className="flex shrink-0 items-center gap-2 sm:gap-2.5">
           <div className="mr-1 hidden flex-col items-end gap-1 md:flex" title={syncedAt ? formatDateTime(syncedAt) : undefined}>
@@ -71,6 +109,16 @@ export function AppHeader({ syncedAt, syncing, syncDisabled, onSync, now }: AppH
             />
             <span className="sm:hidden">{syncing ? '同步中' : '同步'}</span>
             <span className="hidden sm:inline">{syncing ? '同步中…' : '强制同步'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            aria-label="打开工作台设置"
+            title="设置：管理连接仓库与自动更新"
+            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border bg-surface text-muted transition-colors hover:border-border-strong hover:text-text active:scale-[0.97]"
+          >
+            <Settings2 className="h-[17px] w-[17px]" strokeWidth={1.8} aria-hidden />
           </button>
 
           <ThemeToggle />

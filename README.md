@@ -29,6 +29,15 @@
    - **GITEA_URL 填实例根地址**。如果你的 Gitea 个人主页是 `http://gitea.example.com/your-username`，这里应填 `http://gitea.example.com`，不要带 `/your-username`，也不要带 `/api/v1`。
    - **GITEA_TOKEN** 在 Gitea 右上角头像 → 设置 → 应用 → 生成令牌中创建，权限勾选 `repository` 读取/写入（建议同时勾选 `user` 读取）。
 
+   **如何生成 Personal Access Token（PAT）**：
+
+   | 平台 | 生成路径 | 需要的权限 |
+   | --- | --- | --- |
+   | Gitea | 右上角头像 → 设置 → 应用 → 生成令牌 | `repository` 读写；建议另勾 `user` 读取 |
+   | GitHub | 右上角头像 → Settings → Developer settings → Personal access tokens → Tokens (classic) → Generate new token (classic) | 勾选 `repo`（完整仓库读写，包含 Topics 写回）；建议另勾 `read:user` |
+
+   > GitHub 请使用 **Tokens (classic)**：工作台写回状态依赖 Topics 的 PUT 接口，细粒度令牌（fine-grained token）对 Topics 写回支持有限，classic 令牌勾选 `repo` 最稳妥。GitHub 令牌在网页「设置 → 平台管理」中添加 GitHub 平台时填写（地址填 `https://api.github.com` 或 `https://github.com`），加密保存在服务端，无需写入 `.env`。
+
 3. 构建并启动：
 
    ```bash
@@ -57,10 +66,38 @@ npm run dev
 
 | 变量 | 必填 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `GITEA_URL` | 是 | — | Gitea 实例根地址，例如 `http://gitea.example.com` |
-| `GITEA_TOKEN` | 是 | — | Gitea 个人访问令牌（PAT），需要仓库读写权限 |
+| `GITEA_URL` | 否* | — | 默认 Gitea 实例根地址，例如 `http://gitea.example.com` |
+| `GITEA_TOKEN` | 否* | — | 默认 Gitea 个人访问令牌（PAT），需要仓库读写权限 |
 | `CACHE_TTL_SECONDS` | 否 | `300` | 服务端内存缓存有效期（秒）；无效值自动回退为 300 |
+| `WORKBENCH_ENCRYPTION_KEY` | 否 | 自动生成 | 加密网页配置令牌的主密钥；强烈建议生产环境显式设置 |
 | `WORKBENCH_PORT` | 否 | `3000` | 仅 `docker-compose.yml` 使用，宿主机映射端口 |
+| `WORKBENCH_DATA_DIR` | 否 | `./data` | 设置持久化目录（存放 `settings.json` 与 `.token.key`）；compose 已挂载 `./data:/app/data` |
+
+> \* `GITEA_URL` 与 `GITEA_TOKEN` 可留空：此时打开网页会进入设置界面，直接添加 Gitea / GitHub 实例并填写令牌即可，无需改 `.env` 重启。
+
+### 配置边界与优先级
+
+配置分为两类，边界与优先级如下：
+
+| 类别 | 来源 | 包含项 | 生效方式 |
+| --- | --- | --- | --- |
+| **部署级配置** | `.env`（仅服务端读取） | `GITEA_URL`、`GITEA_TOKEN`、`CACHE_TTL_SECONDS`、`WORKBENCH_ENCRYPTION_KEY`、`WORKBENCH_DATA_DIR` | 需重启服务，网页只读展示 |
+| **工作台级配置** | 网页设置 → `data/settings.json` | 多平台实例（化名 / 地址 / 加密令牌）、自动更新间隔、每实例仓库展示开关、默认实例 | 保存即生效，无需重启 |
+
+**优先级**：
+1. 网页中已配置任意实例时，完全以网页实例为准（`.env` 的 `GITEA_URL` / `GITEA_TOKEN` 不再参与）。
+2. 仅当网页无任何实例，且 `.env` 同时有 `GITEA_URL` 与 `GITEA_TOKEN` 时，自动生成一条只读的「默认实例 (.env)」，令牌从环境变量实时读取、不落盘。
+3. 两者皆无时，页面进入引导态并打开设置界面，让用户先配置实例与令牌。
+4. `CACHE_TTL_SECONDS` 等部署级配置始终由 `.env` 决定，网页不可覆盖。
+
+### 令牌存储方式评估
+
+网页配置的令牌采用 **AES-256-GCM 对称加密** 后写入 `data/settings.json`，**不采用明文**：
+
+- **为何不用明文**：PAT 具备仓库读写权限，一旦 `settings.json` 被备份、同步到网盘或误提交，明文令牌会直接泄露；而加密后的密文脱离密钥无法还原。
+- **为何选 AES-256-GCM**：认证加密同时保证机密性与完整性（密文被篡改会解密失败），256 位密钥 + 每次随机 12 字节 IV，无已知实用攻击；依赖 Node.js 内置 `crypto`，无额外依赖。
+- **密钥来源**：优先 `WORKBENCH_ENCRYPTION_KEY` 环境变量（经 scrypt 派生 32 字节，密钥不落盘）；未设置时在数据目录自动生成一个 `0600` 权限的 `.token.key` 随机密钥（开箱即用，但与数据同目录，建议生产环境显式设置环境变量并将密钥妥善保管）。
+- **边界与诚实说明**：加密防的是「配置文件意外泄露」，不能防御已取得主机文件系统与进程访问权的攻击者（此时密钥同样可取到，内存里也有明文令牌用于请求 Gitea）；浏览器全程只拿到掩码，永不接触明文令牌。对本地个人部署而言，这是安全性与可用性之间合理的平衡。
 
 ---
 
@@ -72,17 +109,16 @@ npm run dev
 
 **手动状态（最高优先级）**：通过 Gitea 仓库的 Topics 持久化，保留标签为 `status-idea`、`status-active`、`status-paused`、`status-done`。只要仓库包含任意合法的 `status-*` 标签，就采用该状态并标记为「手动」。更新状态时，后端会先读取当前 Topics，移除全部 `status-*` 标签、保留其他标签，再写入新的状态标签。「恢复自动识别」会删除全部 `status-*` 标签。
 
-**自动识别规则**（无合法 `status-*` 标签时，按优先级从上到下匹配）：
+**自动识别规则**（无合法 `status-*` 标签时，按优先级从上到下严格匹配）：
 
 | 优先级 | 条件 | 结果 |
 | --- | --- | --- |
-| 1 | 仓库已归档（`archived === true`） | `done` |
-| 2 | 检测到 Todo，且总任务数 > 0、完成率 100% | `done` |
-| 3 | 仓库为空，或总提交数 ≤ 2 且创建时间在 30 天内 | `idea` |
-| 4 | 最近一次提交距今 ≤ 14 天 | `active` |
-| 5 | 最近一次提交距今 > 14 天 | `paused` |
+| 1 | 仓库已归档（`archived === true`），或检测到 Todo 且总任务数 > 0、完成率 100% | `done` |
+| 2 | 仓库为空，或总提交数 ≤ 2 且创建时间在 30 天内 | `idea` |
+| 3 | 未完结，且最近一次提交距今 ≤ 7 天 | `active` |
+| 4 | 未完结，且最近一次提交距今 > 7 天 | `paused` |
 
-> 进行中（`active`）但超过 14 天未提交的项目会显示「吃灰预警」黄标，并计入顶部预警统计。
+> 以 7 天为活跃分界；搁置状态本身即代表停更。
 
 ### 2. Todo 自动识别（只读）
 
@@ -94,19 +130,19 @@ npm run dev
 
 ### 3. 模板化近况总结
 
-纯确定性 TypeScript 模板引擎：`src/lib/summary-template.ts`，**不接入任何 LLM / AI**。相同输入永远得到相同输出。
+纯确定性 TypeScript 模板引擎：`src/lib/summary-template.ts` 的 `generateProjectSummary`，**不接入任何 LLM / AI**。相同输入永远得到相同输出。
 
-输出结构：`活跃度片段` +（可选）`Todo 进度片段` + `最新动态片段`。
+输出结构：`活跃度片段` +（可选）`Todo 片段` + `最新动态片段`。
 
-- 活跃度：今日刚有更新 / N 天前有提交 / 近 7 天高频提交 / 近 30 天累计提交 / 吃灰预警 / 已搁置 / 已完结 / 立项阶段 / 无提交记录降级文案。
-- Todo：全部完成 / ≥70% 接近收尾 / 部分完成 / 尚未勾选。
-- 最新动态：最新提交信息折叠换行并截断（含省略号最多 30 字），无提交时输出「暂无提交动态」。
+- 活跃度：`今日刚有更新` / `${days} 天前有提交，近 7 天共提交 ${count} 次` / 搁置 `已搁置 ${days} 天` / 已完结 `项目已完结，最后更新于 ${date}` / 立项 `处于立项阶段，累计 ${totalCommits} 次提交` / 无提交记录降级文案。
+- Todo（仅当检测到 Todo 时拼接）：`清单任务已全部完成` / `Todo 已完成 ${completed}/${total} (${progress}%)` / `共有 ${total} 项待办尚未勾选`。
+- 最新动态：最新提交信息折叠换行并截断（含省略号最多 30 字），拼接为 `；最新动态：「${shortMsg}」。`；无提交时输出「暂无提交动态」。
 
 示例：
 
-> 今日刚有更新，近 7 天高频提交 8 次，Todo 进度已达 75% (6/8)，接近收尾；最新动态：「feat: 完成看板拖拽与状态同步」。
+> 今日刚有更新，近 7 天共提交 8 次，Todo 已完成 6/8 (75%)；最新动态：「feat: 完成看板拖拽与状态同步」。
 
-> 已连续 19 天未提交（注意吃灰预警）；最新动态：「fix: 修复移动端样式错位」。
+> 已搁置 19 天；最新动态：「fix: 修复移动端样式错位」。
 
 ### 4. 缓存、并发与降级
 
@@ -123,13 +159,19 @@ npm run dev
 
 ## 页面与交互
 
-- **顶部状态栏**：4 个概览指标（总项目数、进行中、已完结、吃灰预警）、上次同步时间、强制同步、亮暗主题切换。
-- **工具栏**：按仓库名 / 描述 / 标签实时搜索（按 `/` 快速聚焦）、筛选（全部 / 仅手动 / 仅自动 / 吃灰预警）、看板 / 列表视图切换。
-- **看板视图**：4 列拖拽（`@dnd-kit/core`）。拖拽采用乐观更新，后台静默写回 Gitea；失败时自动回滚并弹出 Toast 提示。移动端长按 200ms 可拖拽，左右滑动浏览列。
-- **列表视图**：紧凑表格，展示状态、近况总结、Todo 进度、语言、最近提交与 Gitea 外链。
-- **项目详情抽屉**：点击卡片 / 行从右侧滑出（不跳转页面，支持 `Esc` 关闭与焦点圈定）。顶部包含状态下拉切换、恢复自动识别（仅手动状态显示）与 Gitea 仓库直链；下方提供两个 Tab：
-  - **总结 & README（默认）**：先展示完整近况总结，再展示 `README.md` 渲染结果（`react-markdown` + `remark-gfm`），最后展示只读 Todo 清单（若有）。README 标题栏提供「在 Gitea 查看 README」直达链接。
-  - **最近提交**：展示最近 10 条提交（Hash 前 7 位、提交信息、作者、时间），**每一条提交均可点击直接跳转到 Gitea 对应提交页**；另提供「查看全部提交」直达仓库提交历史。
+- **顶部导航栏**：3 个概览指标（总项目数、进行中、已完结）、上次同步时间、强制同步、设置按钮、亮暗主题切换。
+- **平台切换**：位于顶部导航栏，可切换「全部平台（聚合）」或某个平台的实例；切换时优先读取缓存，不立即触发同步，仅当服务器后台自动同步时才更新数据并弹出小提示。卡片与列表行显示平台化名，状态写回会定位到对应实例。
+- **设置界面**（右上角齿轮按钮，带左侧导航栏）：
+  - **平台管理**：添加 / 编辑 / 删除 Gitea 或 GitHub 平台，设置化名、地址、独立令牌与默认展示平台；添加平台时展示对应平台的 Token 获取路径小注释；令牌加密存储，浏览器仅见掩码。下方合并了「连接仓库」：默认聚合显示所有平台的仓库，可逐个启用/停用展示，停用的仓库不再采集与显示。
+  - **自动更新**：关闭 / 1 / 5 / 15 / 30 / 60 分钟，按间隔自动同步；默认 5 分钟，每次自动同步均弹出小提示。
+  - **配置说明**：只读展示 .env 状态、令牌加密方案与配置边界/优先级。
+- **展示名**：仓库卡片与列表行优先取 `README.md` 的第一个一级标题（H1）作为展示名，真实仓库名以小字号灰色字体显示在下方；无 README 或找不到 H1 时直接显示真实仓库名。
+- **工具栏**：按项目名 / 描述 / 标签实时搜索（按 `/` 快速聚焦）、按状态显示/隐藏项目（点击状态按钮切换，提供「全部显示」恢复；隐藏配置保存在 `localStorage`）、看板 / 列表视图切换。
+- **看板视图**：4 列拖拽（`@dnd-kit/core`）。拖拽采用乐观更新，后台静默写回 Gitea；失败时自动回滚并弹出 Toast 提示。每列标题栏提供「隐藏此列」按钮。移动端长按 200ms 可拖拽，左右滑动浏览列。
+- **列表视图**：紧凑表格，展示状态、近况总结、Todo 进度、语言、最近提交与 Gitea 外链；顶部提供「全部状态 / 立项 / 进行中 / 搁置 / 已完结」状态过滤条。
+- **项目详情抽屉**：点击卡片 / 行从右侧滑出（不跳转页面，支持 `Esc` 关闭与焦点圈定）。顶部包含状态下拉切换、恢复自动识别（仅手动状态显示）与对应平台仓库直链（按钮文案显示平台化名，如「在 <化名> 打开」）；下方提供两个 Tab：
+  - **总结 & README（默认）**：先展示完整近况总结，再展示 `README.md` 渲染结果（`react-markdown` + `remark-gfm`），最后展示只读 Todo 清单（若有）。README 标题栏提供「在 <化名> 查看 README」直达链接。
+  - **最近提交**：展示最近 10 条提交（Hash 前 7 位、提交信息、作者、时间），**每一条提交均可点击直接跳转到对应平台的提交页**；另提供「查看全部提交」直达仓库提交历史。
   - Tab 支持左右方向键 / `Home` / `End` 切换，切换后内容自动回到顶部。
 - **主题**：默认深色；主题选择保存在 `localStorage`，首屏渲染前恢复，避免闪烁。
 
@@ -141,22 +183,22 @@ npm run dev
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| `GET` | `/api/projects` | 获取全部项目（命中缓存则直接返回） |
-| `POST` | `/api/sync` | 清空缓存并强制全量同步 |
-| `PATCH` | `/api/projects/{owner}/{repo}/status` | 修改状态；Body：`{"status":"active"}`，传 `null` 表示恢复自动识别 |
+| `GET` | `/api/projects?instanceId=` | 获取项目（省略 `instanceId` 聚合全部实例；命中缓存则直接返回） |
+| `POST` | `/api/sync?instanceId=` | 清空缓存并强制同步（省略 `instanceId` 同步全部实例） |
+| `PATCH` | `/api/projects/{owner}/{repo}/status` | 修改状态；Body：`{"status":"active","instanceId":"..."}`，传 `null` 表示恢复自动识别 |
+| `GET` | `/api/settings?instanceId=` | 获取实例视图（仅掩码）、指定实例仓库列表与只读 .env 配置 |
+| `PUT` | `/api/settings` | 保存设置（实例增删改、化名、令牌、自动更新间隔、仓库展示开关），加密落盘并清空缓存 |
 | `GET` | `/api/health` | 容器健康检查 |
 
 错误响应统一为 `{ "error": "...", "detail": "...", "code": "..." }`，并带 `Cache-Control: no-store`。
 
-用到的 Gitea API：
+平台 API 适配（Gitea `/api/v1` 与 GitHub 通过 `src/lib/platform.ts` 统一抽象）：
 
-- `GET /api/v1/user/repos?limit=50&page={page}`
-- `GET /api/v1/repos/{owner}/{repo}/topics`
-- `PUT /api/v1/repos/{owner}/{repo}/topics`（Body：`{"topics":[...]}`）
-- `GET /api/v1/repos/{owner}/{repo}/commits?limit=15`
-- `GET /api/v1/repos/{owner}/{repo}/contents/{filepath}`
-- `GET /api/v1/repos/{owner}/{repo}`（缓存未命中时写回状态前读取单个仓库）
-- 鉴权 Header：`Authorization: token ${GITEA_TOKEN}`
+- 仓库列表：Gitea `GET /api/v1/user/repos?limit=50&page={page}`；GitHub `GET /user/repos?per_page=100&page={page}`
+- Topics：Gitea 用 `{"topics":[...]}`，GitHub 用 `{"names":[...]}`
+- 提交列表：Gitea `?limit=15`；GitHub `?per_page=15`
+- 文件内容：`GET /repos/{owner}/{repo}/contents/{filepath}`（Base64 解码）
+- 鉴权 Header：Gitea `Authorization: token ${TOKEN}`；GitHub `Authorization: Bearer ${TOKEN}`
 
 ---
 
@@ -190,6 +232,8 @@ npm run dev
     │   ├── project-card.tsx
     │   ├── list-view.tsx
     │   ├── project-drawer.tsx  # 双 Tab 详情抽屉（总结 & README / 最近提交）
+    │   ├── settings-view.tsx   # 带左侧导航栏的设置界面（多实例、化名、令牌、自动更新、仓库展示）
+    │   ├── project-name.tsx    # 展示名（README H1）与真实仓库名
     │   ├── markdown-view.tsx
     │   ├── badges.tsx
     │   ├── status-pill.tsx
@@ -203,6 +247,12 @@ npm run dev
         ├── status.ts           # 状态规则、Topics 处理、状态变更
         ├── summary-template.ts # 纯确定性总结模板引擎
         ├── todo.ts             # Markdown 任务列表解析
+        ├── readme-title.ts     # README 一级标题提取（展示名）
+        ├── settings.ts         # 多实例设置持久化（data/settings.json）
+        ├── settings-payload.ts # 设置接口响应构造
+        ├── projects-api.ts     # 多实例项目聚合与同步
+        ├── platform.ts         # Gitea / GitHub API 差异适配
+        ├── token-crypto.ts     # 令牌 AES-256-GCM 加密与掩码
         ├── format.ts           # 时区日期与相对时间
         ├── repo-url.ts         # Gitea 提交 / README / 提交历史直链构造
         ├── concurrency.ts      # 并发信号量
@@ -223,7 +273,7 @@ npm run dev        # 开发模式
 npm run build      # 生产构建（output: standalone）
 npm run start      # 启动生产构建
 npm run typecheck  # TypeScript 类型检查
-npm test           # 单元测试：模板、状态规则、Todo 解析、时间格式、并发限制
+npm test           # 单元测试：模板、状态规则、Todo 解析、README 标题、时间格式、并发限制
 ```
 
 ---

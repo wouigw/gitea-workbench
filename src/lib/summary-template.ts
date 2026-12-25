@@ -15,21 +15,23 @@ const DEFAULT_MAX_MESSAGE_LENGTH = 30;
 
 /**
  * 纯确定性模板引擎：不调用任何 LLM / 外部服务，相同输入永远得到相同输出。
- * 结构：活跃度片段 +（可选）Todo 进度片段 + 最新动态片段。
+ * 结构：活跃度片段 +（可选）Todo 片段 + 最新动态片段。
  */
-export function buildSummary(input: SummaryInput): string {
+export function generateProjectSummary(input: SummaryInput): string {
   const activity = buildActivityClause(input);
   const todo = buildTodoClause(input.todo);
   const dynamic = buildLatestClause(input.lastCommitMessage);
   return `${activity}${todo}${dynamic}`;
 }
 
+/** 兼容旧调用名，指向同一确定性实现 */
+export const buildSummary = generateProjectSummary;
+
 function buildActivityClause(input: SummaryInput): string {
   const {
     status,
     daysSinceLastCommit: days,
     commitsLast7d,
-    commitsLast30d,
     totalCommits,
     lastCommitDate,
   } = input;
@@ -40,8 +42,8 @@ function buildActivityClause(input: SummaryInput): string {
 
   if (status === 'idea') {
     return totalCommits > 0
-      ? `处于立项/初始化阶段，累计 ${totalCommits} 次提交`
-      : '处于立项/初始化阶段，尚无提交记录';
+      ? `处于立项阶段，累计 ${totalCommits} 次提交`
+      : '处于立项阶段，尚无提交记录';
   }
 
   if (status === 'paused') {
@@ -50,34 +52,18 @@ function buildActivityClause(input: SummaryInput): string {
     return `已搁置 ${days} 天`;
   }
 
-  // status === 'active'
+  // status === 'active'：7 天内有提交即视为进行中
   if (days === null) {
     return totalCommits > 0 ? '最近暂无提交记录，等待下一次更新' : '尚无提交记录，等待首次提交';
   }
 
-  if (days > 14) {
-    return `已连续 ${days} 天未提交（注意吃灰预警）`;
-  }
-
   if (days === 0) {
-    const base = '今日刚有更新';
-    return commitsLast7d >= 5 ? `${base}，近 7 天高频提交 ${commitsLast7d} 次` : base;
+    return commitsLast7d >= 5
+      ? `今日刚有更新，近 7 天共提交 ${commitsLast7d} 次`
+      : '今日刚有更新';
   }
 
-  if (days <= 3) {
-    const base = `${days} 天前有提交，开发节奏紧凑`;
-    return commitsLast7d >= 5 ? `${base}，近 7 天高频提交 ${commitsLast7d} 次` : base;
-  }
-
-  if (commitsLast7d >= 5) {
-    return `近 7 天高频提交 ${commitsLast7d} 次`;
-  }
-
-  if (commitsLast30d > 0) {
-    return `${days} 天前有提交，近 30 天累计 ${commitsLast30d} 次提交`;
-  }
-
-  return `${days} 天前有提交，近期节奏放缓`;
+  return `${days} 天前有提交，近 7 天共提交 ${commitsLast7d} 次`;
 }
 
 function buildTodoClause(todo: SummaryInput['todo']): string {
@@ -86,11 +72,7 @@ function buildTodoClause(todo: SummaryInput['todo']): string {
   const { completed, total, progress } = todo;
 
   if (completed >= total) {
-    return `，清单任务已全部完成 (${completed}/${total})`;
-  }
-
-  if (progress >= 70) {
-    return `，Todo 进度已达 ${progress}% (${completed}/${total})，接近收尾`;
+    return '，清单任务已全部完成';
   }
 
   if (completed > 0) {
