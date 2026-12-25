@@ -57,8 +57,22 @@ export function AppHeader({
           </div>
         </div>
 
-        {instances.length > 0 && (
-          <div className="flex min-w-0 items-center">
+        <div className="flex shrink-0 items-center gap-2 sm:gap-2.5">
+          <div className="mr-1 hidden flex-col items-end gap-1 md:flex" title={syncedAt ? formatDateTime(syncedAt) : undefined}>
+            <span className="font-mono text-[9px] uppercase leading-none tracking-[0.17em] text-faint">
+              Last Sync
+            </span>
+            <span
+              className={cn(
+                'text-[11.5px] leading-none text-muted',
+                syncing && 'text-accent',
+              )}
+            >
+              {syncLabel}
+            </span>
+          </div>
+
+          {instances.length > 0 && (
             <div className="inline-flex h-9 min-w-0 items-center gap-1.5 rounded-lg border border-border bg-surface pl-2.5 pr-1.5 text-muted">
               <Layers3 className="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={1.9} aria-hidden />
               <span className="eyebrow hidden shrink-0 lg:inline">平台切换</span>
@@ -77,23 +91,7 @@ export function AppHeader({
                 ))}
               </select>
             </div>
-          </div>
-        )}
-
-        <div className="flex shrink-0 items-center gap-2 sm:gap-2.5">
-          <div className="mr-1 hidden flex-col items-end gap-1 md:flex" title={syncedAt ? formatDateTime(syncedAt) : undefined}>
-            <span className="font-mono text-[9px] uppercase leading-none tracking-[0.17em] text-faint">
-              Last Sync
-            </span>
-            <span
-              className={cn(
-                'text-[11.5px] leading-none text-muted',
-                syncing && 'text-accent',
-              )}
-            >
-              {syncLabel}
-            </span>
-          </div>
+          )}
 
           <button
             type="button"

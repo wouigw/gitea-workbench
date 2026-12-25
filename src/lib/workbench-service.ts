@@ -6,16 +6,11 @@ import {
   getRepo,
   getTopics,
   listUserRepos,
-  updateTopics,
   type GiteaConfig,
   type GiteaRepository,
 } from './gitea';
-import {
-  applyStatusChange,
-  applyStatusTopic,
-  computeAutoStatus,
-  detectManualStatus,
-} from './status';
+import { getManualStatus, setManualStatus } from './manual-status';
+import { applyStatusChange, computeAutoStatus } from './status';
 import { extractReadmeTitle } from './readme-title';
 import { generateProjectSummary } from './summary-template';
 import { resolveTodo } from './todo';
@@ -175,7 +170,8 @@ async function buildProject(
     todo,
   });
 
-  const manualStatus = detectManualStatus(topics);
+  // 手动标记仅保存在工作台服务器本地，不读取也不修改仓库 Topics
+  const manualStatus = getManualStatus(config.instanceId, fullName);
   const status: ProjectStatus = manualStatus ?? autoStatus;
 
   const summary = generateProjectSummary({
@@ -368,13 +364,9 @@ export async function forceSync(config: GiteaConfig): Promise<ProjectsPayload> {
   return getProjects(config);
 }
 
-function sameTopics(a: readonly string[], b: readonly string[]): boolean {
-  return a.length === b.length && a.every((topic, index) => topic === b[index]);
-}
-
 /**
- * 写回状态到 Gitea Topics，并同步更新内存缓存中的单个项目。
- * target 为 null 表示删除全部 status-* 标签，恢复自动识别。
+ * 保存手动状态到工作台服务器本地文件，并同步更新内存缓存中的单个项目。
+ * 全程不向 Gitea/GitHub 发起任何写请求；target 为 null 表示清除本地标记、恢复自动识别。
  */
 export async function updateProjectStatus(
   config: GiteaConfig,
@@ -393,22 +385,13 @@ export async function updateProjectStatus(
         ) ?? null)
       : null;
 
-  // 先取到基准项目再写 Gitea：若基准数据读取失败，不会出现“已写入但无法返回结果”的不一致
-  const [currentTopics, baseProject] = await Promise.all([
-    getTopics(config, owner, repo),
-    cached ? Promise.resolve(cached) : fetchSingleProject(config, owner, repo),
-  ]);
+  // 先取到基准项目（缓存未命中时只读拉取单个仓库），再写本地标记
+  const baseProject = cached ?? (await fetchSingleProject(config, owner, repo));
 
-  const nextTopics = applyStatusTopic(currentTopics, target);
-  if (!sameTopics(currentTopics, nextTopics)) {
-    await updateTopics(config, owner, repo, nextTopics);
-  }
+  setManualStatus(config.instanceId, baseProject.fullName, target);
 
-  // 乐观更新与后端写回共用 applyStatusChange，保证 summary 计算一致
-  const updated: Project = {
-    ...applyStatusChange(baseProject, target),
-    topics: nextTopics,
-  };
+  // 乐观更新与后端保存共用 applyStatusChange，保证 summary 计算一致
+  const updated: Project = applyStatusChange(baseProject, target);
 
   const snapshot = state.snapshot;
   if (snapshot && snapshot.expiresAtMs > Date.now()) {

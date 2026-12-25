@@ -8,7 +8,7 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test src/lib/__tests__/summary-template.test.ts src/lib/__tests__/status.test.ts src/lib/__tests__/todo.test.ts src/lib/__tests__/format.test.ts src/lib/__tests__/concurrency.test.ts src/lib/__tests__/repo-url.test.ts src/lib/__tests__/readme-title.test.ts src/lib/__tests__/settings.test.ts"
+    "test": "tsx --test src/lib/__tests__/summary-template.test.ts src/lib/__tests__/status.test.ts src/lib/__tests__/todo.test.ts src/lib/__tests__/format.test.ts src/lib/__tests__/concurrency.test.ts src/lib/__tests__/repo-url.test.ts src/lib/__tests__/readme-title.test.ts src/lib/__tests__/settings.test.ts src/lib/__tests__/manual-status.test.ts"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

@@ -148,7 +148,7 @@ function ErrorState({ error, onRetry }: { error: ErrorInfo; onRetry: () => void 
     error.code === 'NOT_CONFIGURED'
       ? '还差一步：配置 Gitea 连接'
       : error.code === 'GITEA_AUTH'
-        ? 'Gitea 鉴权失败'
+        ? '平台鉴权失败'
         : error.code === 'GITEA_NETWORK'
           ? '无法连接 Gitea 实例'
           : error.code === 'GITEA_TIMEOUT'
@@ -210,7 +210,7 @@ function ErrorState({ error, onRetry }: { error: ErrorInfo; onRetry: () => void 
 
         {error.code === 'GITEA_AUTH' && (
           <p className="mx-auto mt-4 max-w-md rounded-lg border border-border bg-surface-2 px-3 py-2.5 text-left text-[11.5px] leading-5 text-faint">
-            请确认令牌未过期，并具备 repository 读写权限；建议同时勾选 user 读取权限。
+            请确认令牌未过期，并具备仓库读取权限（工作台对仓库只读，不需要写权限）；建议同时勾选 user 读取权限。
           </p>
         )}
 
@@ -445,7 +445,7 @@ export function Workbench() {
   async function handleSync() {
     if (syncingRef.current) return;
     if (pendingRef.current.size > 0) {
-      pushToast('info', '正在将状态写回 Gitea，请稍候再同步。');
+      pushToast('info', '正在保存手动标记，请稍候再同步。');
       return;
     }
 
@@ -608,13 +608,13 @@ export function Workbench() {
         'success',
         target === null
           ? `「${saved.name}」已恢复自动识别，当前状态：${STATUS_META[saved.status].label}。`
-          : `「${saved.name}」已标记为「${STATUS_META[target].label}」，并写回 Gitea。`,
+          : `「${saved.name}」已标记为「${STATUS_META[target].label}」，仅保存在工作台服务器。`,
       );
     } catch (caught) {
       setProjects((previous) =>
         previous.map((item) => (item.fullName === current.fullName ? current : item)),
       );
-      pushToast('error', `状态更新失败，已回滚：${describeError(caught)}`);
+      pushToast('error', `保存标记失败，已回滚：${describeError(caught)}`);
     } finally {
       markPending(current.fullName, false);
     }
@@ -751,7 +751,7 @@ export function Workbench() {
 
             <footer className="mt-10 flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-5 text-[11px] leading-5 text-faint">
               <span>Gitea Workbench · Headless Git Console</span>
-              <span>状态写回 Gitea Topics · 近况总结由确定性模板生成</span>
+              <span>仓库只读 · 手动标记仅保存在工作台服务器 · 近况总结由确定性模板生成</span>
             </footer>
           </main>
         )}

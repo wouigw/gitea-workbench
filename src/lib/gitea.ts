@@ -124,10 +124,10 @@ function extractGiteaErrorMessage(body: unknown): string | null {
   return parts.length > 0 ? parts.join('；') : null;
 }
 
+/** 只读请求：工作台对远端仓库仅执行 GET，从不写入或修改任何仓库数据 */
 async function giteaRequest<T>(
   config: GiteaConfig,
   path: string,
-  init: { method?: string; body?: string } = {},
 ): Promise<GiteaRequestResult<T>> {
   const adapter = getPlatformAdapter(config.platform);
   const url = `${adapter.apiRoot(config.baseUrl)}${path}`;
@@ -137,14 +137,12 @@ async function giteaRequest<T>(
   let response: Response;
   try {
     response = await fetch(url, {
-      method: init.method ?? 'GET',
-      body: init.body,
+      method: 'GET',
       cache: 'no-store',
       signal: controller.signal,
       headers: {
         Accept: 'application/json',
         Authorization: adapter.authHeader(config.token),
-        ...(init.body ? { 'Content-Type': 'application/json' } : {}),
       },
     });
   } catch (error) {
@@ -320,19 +318,6 @@ export async function getTopics(
     `/repos/${seg(owner)}/${seg(repo)}/topics`,
   );
   return adapter.parseTopics(data);
-}
-
-export async function updateTopics(
-  config: GiteaConfig,
-  owner: string,
-  repo: string,
-  topics: string[],
-): Promise<void> {
-  const adapter = getPlatformAdapter(config.platform);
-  await giteaRequest<unknown>(config, `/repos/${seg(owner)}/${seg(repo)}/topics`, {
-    method: 'PUT',
-    body: adapter.updateTopicsBody(topics),
-  });
 }
 
 function normalizeCommit(raw: GiteaCommit): CommitInfo | null {

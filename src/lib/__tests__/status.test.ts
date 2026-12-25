@@ -2,10 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   applyStatusChange,
-  applyStatusTopic,
   computeAutoStatus,
-  detectManualStatus,
-  statusFromTopic,
+  isStatusTopic,
   type AutoStatusInput,
 } from '../status';
 import { generateProjectSummary } from '../summary-template';
@@ -95,35 +93,11 @@ test('提交记录读取失败（commitsKnown=false）时不贸然按“提交�
   );
 });
 
-test('status-* 标签识别：合法、非法与大小写', () => {
-  assert.equal(statusFromTopic('status-active'), 'active');
-  assert.equal(statusFromTopic(' Status-DONE '), 'done');
-  assert.equal(statusFromTopic('status-unknown'), null);
-  assert.equal(statusFromTopic('status-'), null);
-  assert.equal(statusFromTopic('topic-active'), null);
-});
-
-test('detectManualStatus：无合法标签返回 null，多个标签按固定顺序取第一个', () => {
-  assert.equal(detectManualStatus(['web', 'status-unknown', 'react']), null);
-  assert.equal(detectManualStatus(['web', 'status-paused']), 'paused');
-  assert.equal(detectManualStatus(['status-done', 'status-paused']), 'paused');
-  assert.equal(detectManualStatus(['status-done', 'status-idea']), 'idea');
-});
-
-test('applyStatusTopic：移除旧 status-*，保留其他标签并去重，追加新标签', () => {
-  assert.deepEqual(
-    applyStatusTopic(['web', 'status-active', 'react', 'status-legacy', 'web'], 'done'),
-    ['web', 'react', 'status-done'],
-  );
-
-  assert.deepEqual(
-    applyStatusTopic(['status-paused', 'cli'], 'active'),
-    ['cli', 'status-active'],
-  );
-
-  assert.deepEqual(applyStatusTopic(['web', 'status-active', 'cli'], null), ['web', 'cli']);
-  assert.deepEqual(applyStatusTopic([], 'idea'), ['status-idea']);
-  assert.deepEqual(applyStatusTopic([], null), []);
+test('isStatusTopic：仅用于隐藏历史 status-* 标签', () => {
+  assert.equal(isStatusTopic('status-active'), true);
+  assert.equal(isStatusTopic(' Status-DONE '), true);
+  assert.equal(isStatusTopic('status-unknown'), true);
+  assert.equal(isStatusTopic('topic-active'), false);
 });
 
 function makeProject(overrides: Partial<Project> = {}): Project {
@@ -167,28 +141,30 @@ function makeProject(overrides: Partial<Project> = {}): Project {
   };
 }
 
-test('applyStatusChange：手动改为 done，保留非状态标签并重算总结', () => {
+test('applyStatusChange：手动改为 done，不改动仓库 topics 并重算总结', () => {
   const project = makeProject();
+  const originalTopics = [...project.topics];
   const updated = applyStatusChange(project, 'done');
 
   assert.equal(updated.status, 'done');
   assert.equal(updated.manual, true);
   assert.equal(updated.manualStatus, 'done');
-  assert.deepEqual(updated.topics, ['web', 'cli', 'status-done']);
+  assert.deepEqual(updated.topics, originalTopics);
   assert.equal(
     updated.summary,
     '项目已完结，最后更新于 2026-12-24；最新动态：「feat: demo」。',
   );
 });
 
-test('applyStatusChange：恢复自动识别，状态回落到 autoStatus 并删除状态标签', () => {
+test('applyStatusChange：恢复自动识别，状态回落到 autoStatus 且不改动 topics', () => {
   const project = makeProject({ status: 'done', manualStatus: 'done', topics: ['web', 'cli', 'status-done'] });
+  const originalTopics = [...project.topics];
   const restored = applyStatusChange(project, null);
 
   assert.equal(restored.status, 'paused');
   assert.equal(restored.manual, false);
   assert.equal(restored.manualStatus, null);
-  assert.deepEqual(restored.topics, ['web', 'cli']);
+  assert.deepEqual(restored.topics, originalTopics);
   assert.equal(
     restored.summary,
     '已搁置 1 天；最新动态：「feat: demo」。',
@@ -219,6 +195,6 @@ test('applyStatusChange：自动状态可手动锁定为当前同一状态', () 
   assert.equal(pinned.status, 'active');
   assert.equal(pinned.manual, true);
   assert.equal(pinned.manualStatus, 'active');
-  assert.deepEqual(pinned.topics, ['web', 'status-active']);
+  assert.deepEqual(pinned.topics, ['web']);
   assert.equal(pinned.summary, project.summary);
 });

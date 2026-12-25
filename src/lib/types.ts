@@ -47,7 +47,7 @@ export interface Project {
   htmlUrl: string;
   defaultBranch: string;
   language: string | null;
-  /** Gitea Topics 全量列表（包含 status-* 保留标签） */
+  /** 仓库 Topics 全量列表（只读展示，不参与状态判定） */
   topics: string[];
   /** 最终生效状态：手动优先，否则取 autoStatus */
   status: ProjectStatus;

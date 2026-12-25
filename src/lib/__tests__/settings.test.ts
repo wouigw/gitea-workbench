@@ -87,19 +87,17 @@ test('sealInstanceToken：仅加密 settings 来源实例，env 来源保持空'
   assert.equal(sealInstanceToken(envInstance, 'my-token').tokenEncrypted, '');
 });
 
-test('平台适配器：Gitea 与 GitHub 的地址、鉴权、Topics 差异', () => {
+test('平台适配器：Gitea 与 GitHub 的地址、鉴权、Topics 解析差异', () => {
   const gitea = getPlatformAdapter('gitea');
   const github = getPlatformAdapter('github');
   assert.equal(gitea.apiRoot('http://gitea.example.com'), 'http://gitea.example.com/api/v1');
   assert.equal(gitea.authHeader('t'), 'token t');
   assert.equal(gitea.parseTopics({ topics: ['a'] })[0], 'a');
-  assert.equal(gitea.updateTopicsBody(['a']), '{"topics":["a"]}');
 
   assert.equal(github.normalizeBaseUrl('https://github.com'), 'https://api.github.com');
   assert.equal(github.normalizeBaseUrl('https://ghe.example.com'), 'https://ghe.example.com/api/v3');
   assert.equal(github.authHeader('t'), 'Bearer t');
   assert.equal(github.parseTopics({ names: ['b'] })[0], 'b');
-  assert.equal(github.updateTopicsBody(['b']), '{"names":["b"]}');
   assert.ok(github.repoListPath(1).includes('per_page=100'));
 });
 

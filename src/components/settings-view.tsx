@@ -416,7 +416,7 @@ export function SettingsView({ payload, saving, onClose, onSave }: SettingsViewP
                                     ? '由 .env 提供，网页不可修改'
                                     : item.hasToken
                                       ? `已加密保存 ${item.tokenHint}，留空表示不修改`
-                                      : '粘贴 token（Gitea 需要 repo 读写，GitHub 需要 repo 权限）'
+                                      : '粘贴 token（只需仓库读取权限，工作台对仓库只读）'
                                 }
                                 className="h-9 w-full rounded-lg border border-border bg-surface-2 px-2.5 font-mono text-[12px] text-text placeholder:text-faint disabled:opacity-60 focus:border-accent/50 focus:outline-none"
                               />
@@ -424,14 +424,15 @@ export function SettingsView({ payload, saving, onClose, onSave }: SettingsViewP
                                 {item.platform === 'github' ? (
                                   <>
                                     Token 获取路径：GitHub 右上角头像 → Settings → Developer settings →
-                                    Personal access tokens → Tokens (classic) → Generate new token，勾选{' '}
-                                    <span className="font-mono text-muted">repo</span> 权限。
+                                    Personal access tokens → Generate new token，只需勾选仓库读取权限
+                                    （公开仓库可用 <span className="font-mono text-muted">public_repo</span>，
+                                    私有仓库用 <span className="font-mono text-muted">repo</span>；无需写权限）。
                                   </>
                                 ) : (
                                   <>
                                     Token 获取路径：Gitea 右上角头像 → 设置 → 应用 → 生成新的访问令牌，
-                                    勾选 <span className="font-mono text-muted">repository</span> 读写权限
-                                    （建议同时勾选 <span className="font-mono text-muted">user</span> 读取）。
+                                    只需勾选 <span className="font-mono text-muted">repository</span> 读取权限
+                                    （建议同时勾选 <span className="font-mono text-muted">user</span> 读取；无需写权限）。
                                   </>
                                 )}
                               </p>
@@ -709,7 +710,18 @@ export function SettingsView({ payload, saving, onClose, onSave }: SettingsViewP
                     配置说明
                   </h2>
                   <p className="mt-1.5 text-[12.5px] leading-6 text-muted">
-                    令牌安全策略与两类配置的边界、优先级。
+                    仓库只读策略、手动标记存储、令牌安全策略与两类配置的边界、优先级。
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-border bg-surface p-4">
+                  <h3 className="text-[13px] font-semibold text-text">仓库只读 · 手动标记仅存工作台</h3>
+                  <p className="mt-2 text-[12px] leading-6 text-muted">
+                    工作台对 Gitea / GitHub 上所有仓库<strong className="font-semibold text-text">全程只读</strong>，
+                    不会写回 Topics、标签、文件或提交，令牌也不需要写权限。你在看板上手动标记的状态保存在工作台服务器的{' '}
+                    <span className="font-mono text-text">data/manual-status.json</span> 中（随{' '}
+                    <span className="font-mono text-text">./data</span> 卷持久化），与远端仓库完全隔离；
+                    「恢复自动识别」仅清除这条本地标记。
                   </p>
                 </div>
 

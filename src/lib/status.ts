@@ -6,14 +6,11 @@ import {
   type TodoInfo,
 } from './types';
 
-export const STATUS_TOPIC_PREFIX = 'status-';
-
 export const STATUS_ORDER: readonly ProjectStatus[] = PROJECT_STATUSES;
 
 export interface StatusMeta {
   label: string;
   english: string;
-  topic: string;
   description: string;
 }
 
@@ -21,25 +18,21 @@ export const STATUS_META: Record<ProjectStatus, StatusMeta> = {
   idea: {
     label: '立项',
     english: 'IDEA',
-    topic: 'status-idea',
     description: '想法与初始化阶段',
   },
   active: {
     label: '进行中',
     english: 'ACTIVE',
-    topic: 'status-active',
     description: '正在推进的项目',
   },
   paused: {
     label: '搁置',
     english: 'PAUSED',
-    topic: 'status-paused',
     description: '暂时停下，等待重启',
   },
   done: {
     label: '已完结',
     english: 'DONE',
-    topic: 'status-done',
     description: '告一段落或已归档',
   },
 };
@@ -48,53 +41,9 @@ export function isProjectStatus(value: unknown): value is ProjectStatus {
   return typeof value === 'string' && (PROJECT_STATUSES as readonly string[]).includes(value);
 }
 
-/** 任何以 status- 开头的标签都属于保留前缀，更新时会被移除 */
+/** 仅用于隐藏仓库上可能遗留的历史 status-* 标签，不参与状态判定或写回 */
 export function isStatusTopic(topic: string): boolean {
-  return topic.trim().toLowerCase().startsWith(STATUS_TOPIC_PREFIX);
-}
-
-export function statusFromTopic(topic: string): ProjectStatus | null {
-  const normalized = topic.trim().toLowerCase();
-  if (!normalized.startsWith(STATUS_TOPIC_PREFIX)) return null;
-  const candidate = normalized.slice(STATUS_TOPIC_PREFIX.length);
-  return isProjectStatus(candidate) ? candidate : null;
-}
-
-/**
- * 检测手动状态。若数据异常出现多个合法 status-* 标签，
- * 按 IDEA → ACTIVE → PAUSED → DONE 的固定顺序取第一个，保证结果确定。
- */
-export function detectManualStatus(topics: readonly string[]): ProjectStatus | null {
-  for (const status of STATUS_ORDER) {
-    if (topics.some((topic) => statusFromTopic(topic) === status)) return status;
-  }
-  return null;
-}
-
-/**
- * 生成更新后的 Topics：
- * - 移除全部旧 status-* 标签
- * - 保留其他标签（去重、保持原顺序）
- * - target 非空时追加新的 status-<target>
- */
-export function applyStatusTopic(topics: readonly string[], target: ProjectStatus | null): string[] {
-  const result: string[] = [];
-  const seen = new Set<string>();
-
-  for (const topic of topics) {
-    if (isStatusTopic(topic)) continue;
-    const key = topic.trim().toLowerCase();
-    if (!key || seen.has(key)) continue;
-    seen.add(key);
-    result.push(topic);
-  }
-
-  if (target) {
-    const topic = STATUS_META[target].topic;
-    if (!seen.has(topic.toLowerCase())) result.push(topic);
-  }
-
-  return result;
+  return topic.trim().toLowerCase().startsWith('status-');
 }
 
 export interface AutoStatusInput {
@@ -109,7 +58,7 @@ export interface AutoStatusInput {
 }
 
 /**
- * 自动识别规则（无 status-* 标签时，按优先级从上到下严格匹配）：
+ * 自动识别规则（无工作台手动标记时，按优先级从上到下严格匹配）：
  * 1. 仓库已归档，或检测到 Todo 且总任务数 > 0、完成率 100% -> done
  * 2. 仓库为空，或总提交数 <= 2 且创建时间在 30 天内 -> idea
  * 3. 未完结，且最近一次提交距今 <= 7 天 -> active
@@ -138,7 +87,8 @@ export function computeAutoStatus(input: AutoStatusInput): ProjectStatus {
 
 /**
  * 应用一次状态变更（target 为 null 表示恢复自动识别），
- * 同步更新 topics 与模板总结。前端乐观更新与后端写回共用此函数。
+ * 同步更新模板总结。前端乐观更新与后端保存共用此函数。
+ * 仅修改工作台内的状态字段，绝不改动仓库 topics（工作台对仓库只读）。
  */
 export function applyStatusChange(project: Project, target: ProjectStatus | null): Project {
   const status = target ?? project.autoStatus;
@@ -148,7 +98,6 @@ export function applyStatusChange(project: Project, target: ProjectStatus | null
     manual: target !== null,
     manualStatus: target,
     status,
-    topics: applyStatusTopic(project.topics, target),
     summary: generateProjectSummary({
       status,
       daysSinceLastCommit: project.daysSinceLastCommit,

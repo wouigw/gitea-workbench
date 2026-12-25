@@ -332,7 +332,7 @@ export function ProjectDrawer({
               {pending && (
                 <span className="inline-flex items-center gap-1.5 text-[11px] text-faint">
                   <LoaderCircle className="h-3 w-3 animate-spin" strokeWidth={2} aria-hidden />
-                  正在写回平台…
+                  正在保存标记…
                 </span>
               )}
             </div>
@@ -342,7 +342,7 @@ export function ProjectDrawer({
                 type="button"
                 onClick={() => onStatusChange(project, null)}
                 disabled={pending}
-                title="删除该仓库所有 status-* 标签，交还给自动规则判断"
+                title="清除该仓库在工作台服务器的手动标记，交还给自动规则判断"
                 className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-border bg-surface-2 px-3 text-[12px] font-medium text-muted transition-colors hover:border-accent/40 hover:text-text disabled:cursor-wait disabled:opacity-55"
               >
                 <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.9} aria-hidden />

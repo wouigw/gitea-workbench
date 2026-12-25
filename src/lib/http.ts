@@ -27,8 +27,8 @@ export function errorResponse(error: unknown): NextResponse<ApiErrorBody> {
     if (error.code === 'GITEA_AUTH' || error.status === 401 || error.status === 403) {
       return jsonNoStore<ApiErrorBody>(
         {
-          error: 'Gitea 鉴权失败',
-          detail: '请检查 GITEA_TOKEN 是否有效，并确认令牌具备 repository 读写权限。',
+          error: '平台鉴权失败',
+          detail: '请检查该平台令牌是否有效，并确认令牌具备仓库读取权限（工作台对仓库只读）。',
           code: 'GITEA_AUTH',
         },
         { status: 502 },

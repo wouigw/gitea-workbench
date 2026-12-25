@@ -21,8 +21,6 @@ export interface PlatformAdapter {
   commitsPath: (owner: string, repo: string) => string;
   /** 解析 Topics 响应 */
   parseTopics: (data: unknown) => string[];
-  /** 更新 Topics 的请求体 */
-  updateTopicsBody: (topics: string[]) => string;
   /** 默认标签 */
   defaultLabel: string;
 }
@@ -56,7 +54,6 @@ export const PLATFORM_ADAPTERS: Record<PlatformType, PlatformAdapter> = {
     repoListPath: (page) => `/user/repos?limit=50&page=${page}`,
     commitsPath: (owner, repo) => `/repos/${seg(owner)}/${seg(repo)}/commits?limit=15`,
     parseTopics: (data) => parseTopicArray(data, ['topics', 'names']),
-    updateTopicsBody: (topics) => JSON.stringify({ topics }),
     defaultLabel: 'Gitea',
   },
   github: {
@@ -76,7 +73,6 @@ export const PLATFORM_ADAPTERS: Record<PlatformType, PlatformAdapter> = {
     repoListPath: (page) => `/user/repos?per_page=100&page=${page}`,
     commitsPath: (owner, repo) => `/repos/${seg(owner)}/${seg(repo)}/commits?per_page=15`,
     parseTopics: (data) => parseTopicArray(data, ['names', 'topics']),
-    updateTopicsBody: (topics) => JSON.stringify({ names: topics }),
     defaultLabel: 'GitHub',
   },
 };
