@@ -9,7 +9,7 @@
 - **对远端仓库全程只读**：所有平台 API 请求均为 `GET`，从不写回 Topics、标签、文件或提交，令牌只需读取权限。手动状态仅保存在工作台服务器本地（`data/manual-status.json`），与远端仓库完全隔离。
 - **令牌不出服务端**：浏览器只访问同源 `/api/*`，由 Next.js 服务端携带 Token 请求平台接口；网页配置的令牌经 AES-256-GCM 加密后落盘，接口只返回掩码。
 - **确定性总结，不接入 LLM**：近况总结由纯 TypeScript 模板生成，相同输入永远得到相同输出。
-- **默认深色模式**，支持亮 / 暗切换，主题与状态显隐偏好保存在浏览器 `localStorage`。
+- **三种主题模式**：支持 `auto`（跟随系统）、黑夜、白天，选择后即时生效，主题与状态显隐偏好保存在浏览器 `localStorage`。
 
 ---
 
@@ -20,8 +20,8 @@
 - **Todo 进度自动解析**：读取仓库根目录 `TODO.md` / `README.md` 中的任务复选框，计算完成进度并在卡片、列表和详情中展示。
 - **README H1 展示名**：卡片与列表优先展示仓库 `README.md` 的第一个一级标题，真实仓库名作为副标题；无 H1 时回退为仓库名。
 - **看板 / 列表双视图**：支持 `@dnd-kit/core` 拖拽、关键词搜索、按状态显隐与筛选、紧凑表格列表。
-- **项目详情抽屉**：不跳转页面即可查看近况总结、渲染后的 README、只读 Todo 清单与最近 10 条提交。
-- **灵活配置**：支持 `.env` 部署级配置，也可在网页「设置」中直接管理平台、加密令牌、自动更新间隔与连接仓库开关，保存即生效。
+- **项目详情抽屉**：不跳转页面即可查看近况总结、渲染后的 README、只读 Todo 清单与最近 10 条提交；详情页顶部提供克隆链接行，支持 HTTP / SSH 一键切换与一键复制。
+- **灵活配置**：支持 `.env` 部署级配置，也可在网页「设置」中直接管理平台、加密令牌、同步情况与自动同步间隔（统一在「平台管理」）、连接仓库开关与外观主题。
 
 ---
 
@@ -199,8 +199,10 @@ npm run dev
 - **概览卡片**：3 张指标卡 —— 总项目数（附 `N 个立项 · M 个搁置`）、进行中（附 `N 个手动 · M 个自动`）、已完结（附 `其中 N 个已在 Gitea 归档`）。
 - **设置界面**（右上角齿轮按钮，左侧导航共 3 项）：
   - **平台管理**：添加 / 编辑 / 删除 Gitea 或 GitHub 平台，设置化名、实例地址、独立令牌（附对应平台 Token 获取路径注释）与「工作台默认显示的平台」。令牌加密落盘，编辑时不重填令牌则保留原令牌。
+    - 内置**同步情况**区块：实时展示各平台同步状态（同步中 / 已同步 / 同步异常 / 尚未同步）、上次同步时间、耗时、缓存仓库数与错误详情，支持「立即同步」单个平台或全部平台（每 4 秒轮询内存状态，不额外请求远端平台）。
+    - 原「自动更新」分区的**自动同步间隔**已合并到此处：关闭 / 1 / 5 / 15 / 30 / 60 分钟，默认 5 分钟（300 秒），随「保存设置」生效，每次自动同步弹出结果提示。
     - 底部合并了**连接仓库**区块：默认聚合列出所有平台的仓库（带平台化名标签），可逐个开关；关闭的仓库写入对应实例的 `excludedRepos`，不再采集与显示。
-  - **自动更新**：关闭 / 1 / 5 / 15 / 30 / 60 分钟，默认 5 分钟（300 秒），每次自动同步弹出结果提示。
+  - **外观**：主题支持 `auto`（跟随系统）、黑夜、白天三种模式，点击立即生效并保存在浏览器 `localStorage`，无需点击保存。
   - **配置说明**：只读展示环境变量配置状态、令牌加密方案、密钥来源（环境变量 / 自动生成）与「仓库只读 · 手动标记仅存工作台」说明。
 - **工具栏**：实时搜索项目展示名 / 仓库名 / 全名 / 描述 / 标签（按 `/` 快速聚焦，`Esc` 清空）；点击状态按钮切换显示/隐藏对应状态（有隐藏时提供「全部显示」，配置持久化在 `localStorage`）；看板 / 列表视图切换。
 - **看板视图**：4 列拖拽（`@dnd-kit/core`），乐观更新后静默调用本地标记接口，失败自动回滚并弹出 Toast；列标题栏「隐藏此列」与工具栏状态显隐共用同一份隐藏状态；移动端长按 200ms 拖拽、横向滑动浏览。
@@ -208,7 +210,8 @@ npm run dev
 - **项目详情抽屉**：点击卡片或列表行从右侧滑出（支持 `Esc` 关闭、焦点圈定）。顶部提供状态下拉、恢复自动识别（仅手动标记时显示）与「在 <化名> 打开」仓库直链；下方两个 Tab（支持左右方向键 / `Home` / `End` 切换，切换后自动回到顶部）：
   - **总结 & README（默认）**：完整近况总结与近 7 天 / 近 30 天 / 累计提交指标 → 渲染后的 `README.md`（`react-markdown` + `remark-gfm`）→ 只读 Todo 清单（若有）。
   - **最近提交**：最近 10 条提交（短 Hash、信息、作者、相对时间），每条点击直达提交页（优先使用平台 API 返回的 `html_url`），另提供「查看全部提交」链接。
-- **主题**：默认深色；选择保存在 `localStorage` 并在首屏渲染前恢复，避免闪烁。
+- **主题**：默认黑夜；支持 `auto`（跟随 `prefers-color-scheme` 并响应系统实时切换）、黑夜、白天三种模式，选择保存在 `localStorage` 并在首屏渲染前恢复，避免闪烁。顶栏亮暗按钮可快速切换黑夜 / 白天。
+- **克隆链接**：仓库详情抽屉顶部状态栏下方展示一行克隆地址（优先取平台 API 返回的 `clone_url` / `ssh_url`，缺失时自动推导），支持 HTTP / SSH 分段切换与一键复制（非安全上下文自动降级到 `execCommand` 复制），协议选择记忆在浏览器本地。
 
 ---
 
@@ -220,8 +223,9 @@ npm run dev
 | --- | --- | --- |
 | `GET` | `/api/projects?instanceId=` | 获取项目列表（省略 `instanceId` 聚合全部实例；命中缓存直接返回；无实例时返回空列表与 `needsSetup: true`） |
 | `POST` | `/api/sync?instanceId=` | 清空缓存并强制同步（省略 `instanceId` 同步全部实例） |
+| `GET` | `/api/sync/status` | 获取所有平台实例的内存同步状态（`syncStatus`：是否同步中、最近同步时间、最近错误、耗时、缓存仓库数与过期时间），不请求远端平台 |
 | `PATCH` | `/api/projects/{owner}/{repo}/status` | 本地保存 / 清除手动标记。Body：`{"status":"idea"\|"active"\|"paused"\|"done"\|null, "instanceId"?: string}`（`status: null` 恢复自动识别；省略 `instanceId` 时使用第一个可用实例）。返回 `{ "project": ... }`，不写远端仓库 |
-| `GET` | `/api/settings?instanceId=` | 获取设置视图：实例列表（仅令牌掩码）、目标实例的连接仓库选项、只读 `envConfig` 与 `needsSetup` 标记 |
+| `GET` | `/api/settings?instanceId=` | 获取设置视图：实例列表（仅令牌掩码）、目标实例的连接仓库选项、各实例初始 `syncStatus`、只读 `envConfig` 与 `needsSetup` 标记 |
 | `PUT` | `/api/settings` | 保存设置（`instances`、`autoRefreshSeconds`、`activeInstanceId` 等），新令牌加密后落盘并清空全部项目缓存，返回最新设置视图 |
 | `GET` | `/api/health` | 容器健康检查 |
 
@@ -258,6 +262,7 @@ npm run dev
     │   │   ├── projects/[owner]/[repo]/status/route.ts # PATCH 本地手动状态
     │   │   ├── settings/route.ts                       # GET / PUT 设置与实例管理
     │   │   ├── sync/route.ts                           # POST 强制同步
+    │   │   ├── sync/status/route.ts                    # GET 平台同步状态查询
     │   │   └── health/route.ts                         # GET 健康检查
     │   ├── globals.css         # 设计令牌、Markdown 样式、动效
     │   ├── icon.svg
@@ -271,8 +276,8 @@ npm run dev
     │   ├── kanban-board.tsx    # DndContext 看板与列显隐
     │   ├── project-card.tsx
     │   ├── list-view.tsx       # 列表视图与状态过滤条
-    │   ├── project-drawer.tsx  # 双 Tab 详情抽屉（总结 & README / 最近提交）
-    │   ├── settings-view.tsx   # 设置界面（平台管理含连接仓库 / 自动更新 / 配置说明）
+    │   ├── project-drawer.tsx  # 双 Tab 详情抽屉（含 HTTP/SSH 克隆链接复制行）
+    │   ├── settings-view.tsx   # 设置界面（平台管理含同步情况/自动同步间隔/连接仓库、外观、配置说明）
     │   ├── project-name.tsx    # README H1 展示名与真实仓库名
     │   ├── markdown-view.tsx   # Markdown 渲染与相对链接/图片解析
     │   ├── badges.tsx
@@ -296,7 +301,8 @@ npm run dev
         ├── platform.ts         # Gitea / GitHub API 差异适配
         ├── gitea.ts            # 平台 HTTP 客户端（仅 GET）、分页与数据读取
         ├── token-crypto.ts     # 令牌 AES-256-GCM 加解密与掩码
-        ├── repo-url.ts         # 提交 / README / 提交历史链接拼接
+        ├── repo-url.ts         # 提交 / README / 提交历史 / HTTP 与 SSH 克隆链接拼接
+        ├── theme.ts            # 主题模式（auto / dark / light）解析与应用
         ├── format.ts           # Asia/Shanghai 时区日期与相对时间
         ├── concurrency.ts      # 并发信号量（上限 5）
         ├── http.ts             # 统一 JSON / 错误响应
@@ -317,7 +323,7 @@ npm run typecheck  # TypeScript 类型检查（tsc --noEmit）
 npm test           # 运行 node:test 单元测试（通过 tsx --test）
 ```
 
-`npm test` 覆盖以下 9 个测试文件：近况总结模板（`summary-template`）、状态规则（`status`）、Todo 解析（`todo`）、时区格式化（`format`）、并发限制（`concurrency`）、仓库链接（`repo-url`）、README 标题提取（`readme-title`）、设置归一化与实例解析（`settings`）、手动标记本地持久化（`manual-status`）。
+`npm test` 覆盖以下 10 个测试文件：近况总结模板（`summary-template`）、状态规则（`status`）、Todo 解析（`todo`）、时区格式化（`format`）、并发限制（`concurrency`）、仓库链接（`repo-url`，含克隆地址推导）、README 标题提取（`readme-title`）、设置归一化与实例解析（`settings`）、手动标记本地持久化（`manual-status`）、主题模式归一化（`theme`）。
 
 ---
 

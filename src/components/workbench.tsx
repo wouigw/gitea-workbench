@@ -472,6 +472,21 @@ export function Workbench() {
     }
   }
 
+  // 设置页内手动同步完成后，读取服务端最新缓存并刷新当前工作台视图（不重复强制同步）
+  const handleSettingsSynced = useCallback(async () => {
+    try {
+      const targetId = activeInstanceIdRef.current;
+      const payload = await fetchProjects(targetId);
+      projectsCacheRef.current.set(targetId ?? '__all__', payload);
+      if (activeInstanceIdRef.current !== targetId) return;
+      setProjects(payload.projects);
+      setSyncedAt(payload.syncedAt);
+      setError(null);
+    } catch {
+      // 拉取失败不影响设置页本身，稍后用户可手动刷新
+    }
+  }, []);
+
   const loadSettings = useCallback(async () => {
     try {
       setSettingsPayload(await fetchSettings());
@@ -775,6 +790,7 @@ export function Workbench() {
           saving={settingsSaving}
           onClose={() => setSettingsOpen(false)}
           onSave={(settings) => void handleSaveSettings(settings)}
+          onSynced={() => void handleSettingsSynced()}
         />
       )}
 

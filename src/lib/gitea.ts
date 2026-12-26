@@ -220,6 +220,8 @@ export interface GiteaRepository {
   owner?: GiteaOwner | null;
   description?: string | null;
   html_url?: string;
+  clone_url?: string;
+  ssh_url?: string;
   default_branch?: string;
   language?: string | null;
   topics?: string[] | null;

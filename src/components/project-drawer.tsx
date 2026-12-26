@@ -1,12 +1,15 @@
 'use client';
 
 import {
+  Check,
   ChevronDown,
   Circle,
   CircleCheck,
+  Copy,
   ExternalLink,
   FileText,
   GitCommitHorizontal,
+  Link2,
   LoaderCircle,
   RotateCcw,
   TriangleAlert,
@@ -26,7 +29,13 @@ import { MarkdownView } from '@/components/markdown-view';
 import { STATUS_STYLES } from '@/components/status-pill';
 import { cn } from '@/lib/cn';
 import { formatDateKey, formatDateTime, formatRelativeTime } from '@/lib/format';
-import { buildCommitUrl, buildRepoCommitsUrl, buildRepoFileUrl } from '@/lib/repo-url';
+import {
+  buildCommitUrl,
+  buildRepoCommitsUrl,
+  buildRepoFileUrl,
+  resolveCloneUrl,
+  type CloneProtocol,
+} from '@/lib/repo-url';
 import {
   STATUS_META,
   STATUS_ORDER,
@@ -36,6 +45,41 @@ import {
 import type { Project, ProjectStatus } from '@/lib/types';
 
 const AUTO_SELECT_VALUE = '__auto__';
+const CLONE_PROTOCOL_KEY = 'gitea-workbench-clone-protocol';
+
+function readCloneProtocol(): CloneProtocol {
+  try {
+    return window.localStorage.getItem(CLONE_PROTOCOL_KEY) === 'ssh' ? 'ssh' : 'http';
+  } catch {
+    return 'http';
+  }
+}
+
+async function copyTextToClipboard(text: string): Promise<void> {
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return;
+    } catch {
+      // 非安全上下文（如 http 局域网访问）拒绝 Clipboard API 时走降级方案
+    }
+  }
+  const textarea = document.createElement('textarea');
+  textarea.value = text;
+  textarea.setAttribute('readonly', '');
+  textarea.style.position = 'fixed';
+  textarea.style.top = '-9999px';
+  textarea.style.opacity = '0';
+  document.body.appendChild(textarea);
+  textarea.select();
+  let ok = false;
+  try {
+    ok = document.execCommand('copy');
+  } finally {
+    document.body.removeChild(textarea);
+  }
+  if (!ok) throw new Error('当前浏览器不支持自动复制');
+}
 
 type DrawerTab = 'overview' | 'commits';
 
@@ -125,6 +169,48 @@ export function ProjectDrawer({
     commits: null,
   });
   const [activeTab, setActiveTab] = useState<DrawerTab>('overview');
+  const [cloneProtocol, setCloneProtocol] = useState<CloneProtocol>('http');
+  const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setCloneProtocol(readCloneProtocol());
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  function handleProtocolChange(protocol: CloneProtocol) {
+    setCloneProtocol(protocol);
+    setCopied(false);
+    setCopyFailed(false);
+    try {
+      window.localStorage.setItem(CLONE_PROTOCOL_KEY, protocol);
+    } catch {
+      // localStorage 不可用时仅本次会话生效
+    }
+  }
+
+  async function handleCopyCloneUrl() {
+    const url = resolveCloneUrl(project, cloneProtocol);
+    try {
+      await copyTextToClipboard(url);
+      setCopied(true);
+      setCopyFailed(false);
+    } catch {
+      setCopied(false);
+      setCopyFailed(true);
+    }
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopied(false);
+      setCopyFailed(false);
+    }, 2200);
+  }
 
   useEffect(() => {
     const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -204,6 +290,7 @@ export function ProjectDrawer({
   const platformLabel = project.instanceLabel || '平台';
   const readmeUrl = buildRepoFileUrl(project, 'README.md');
   const commitsUrl = buildRepoCommitsUrl(project);
+  const cloneUrl = resolveCloneUrl(project, cloneProtocol);
 
   return (
     <div className="fixed inset-0 z-[60] flex justify-end">
@@ -281,8 +368,10 @@ export function ProjectDrawer({
             </div>
           )}
 
-          <div className="mt-4 flex flex-col gap-3 rounded-xl border border-border bg-surface p-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex flex-wrap items-center gap-2">
+          {/* 状态与克隆链接合并卡片：上下两行共用一层边框，细线分隔 */}
+          <div className="mt-4 overflow-hidden rounded-xl border border-border bg-surface">
+            <div className="flex flex-col gap-3 px-3 py-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex flex-wrap items-center gap-2">
               <label htmlFor="drawer-status-select" className="eyebrow mr-1">
                 Status
               </label>
@@ -329,26 +418,88 @@ export function ProjectDrawer({
                 </span>
               )}
 
-              {pending && (
-                <span className="inline-flex items-center gap-1.5 text-[11px] text-faint">
-                  <LoaderCircle className="h-3 w-3 animate-spin" strokeWidth={2} aria-hidden />
-                  正在保存标记…
-                </span>
+                {pending && (
+                  <span className="inline-flex items-center gap-1.5 text-[11px] text-faint">
+                    <LoaderCircle className="h-3 w-3 animate-spin" strokeWidth={2} aria-hidden />
+                    正在保存标记…
+                  </span>
+                )}
+              </div>
+
+              {project.manual && (
+                <button
+                  type="button"
+                  onClick={() => onStatusChange(project, null)}
+                  disabled={pending}
+                  title="清除该仓库在工作台服务器的手动标记，交还给自动规则判断"
+                  className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-border bg-surface-2 px-3 text-[12px] font-medium text-muted transition-colors hover:border-accent/40 hover:text-text disabled:cursor-wait disabled:opacity-55"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.9} aria-hidden />
+                  恢复自动识别
+                </button>
               )}
             </div>
 
-            {project.manual && (
+            {/* 克隆链接子行：与状态行同卡，使用浅色底与顶部分隔线形成层级 */}
+            <div className="flex items-center gap-2 border-t border-border/70 bg-surface-2/45 px-3 py-2">
+              <div
+                role="group"
+                aria-label="克隆协议"
+                className="flex shrink-0 items-center rounded-lg border border-border bg-surface p-0.5"
+              >
+                {(['http', 'ssh'] as const).map((protocol) => {
+                  const active = cloneProtocol === protocol;
+                  return (
+                    <button
+                      key={protocol}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => handleProtocolChange(protocol)}
+                      className={cn(
+                        'h-6 rounded-md px-2 font-mono text-[10.5px] font-semibold uppercase transition-colors',
+                        active
+                          ? 'bg-accent text-accent-fg shadow-sm'
+                          : 'text-muted hover:text-text',
+                      )}
+                    >
+                      {protocol}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <Link2 className="hidden h-3.5 w-3.5 shrink-0 text-faint sm:block" strokeWidth={1.9} aria-hidden />
+              <code
+                className="min-w-0 flex-1 select-all truncate font-mono text-[11.5px] leading-6 text-muted"
+                title={cloneUrl}
+                aria-label={`${cloneProtocol.toUpperCase()} 克隆地址`}
+              >
+                {cloneUrl}
+              </code>
+
               <button
                 type="button"
-                onClick={() => onStatusChange(project, null)}
-                disabled={pending}
-                title="清除该仓库在工作台服务器的手动标记，交还给自动规则判断"
-                className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-border bg-surface-2 px-3 text-[12px] font-medium text-muted transition-colors hover:border-accent/40 hover:text-text disabled:cursor-wait disabled:opacity-55"
+                onClick={() => void handleCopyCloneUrl()}
+                title={copyFailed ? '复制失败，请选中链接手动复制' : `复制 ${cloneProtocol.toUpperCase()} 克隆地址`}
+                className={cn(
+                  'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-[11.5px] font-medium transition-colors',
+                  copied
+                    ? 'border-accent/40 bg-accent/10 text-accent'
+                    : copyFailed
+                      ? 'border-warning/40 bg-warning/10 text-warning'
+                      : 'border-border bg-surface text-muted hover:border-border-strong hover:text-text',
+                )}
               >
-                <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.9} aria-hidden />
-                恢复自动识别
+                {copied ? (
+                  <Check className="h-3.5 w-3.5" strokeWidth={2.2} aria-hidden />
+                ) : copyFailed ? (
+                  <TriangleAlert className="h-3.5 w-3.5" strokeWidth={1.9} aria-hidden />
+                ) : (
+                  <Copy className="h-3 w-3" strokeWidth={1.9} aria-hidden />
+                )}
+                <span>{copied ? '已复制' : copyFailed ? '复制失败' : '复制'}</span>
               </button>
-            )}
+            </div>
           </div>
         </header>
 

@@ -1,11 +1,16 @@
 'use client';
 
 import {
+  AlertCircle,
   Check,
+  CheckCircle2,
   ExternalLink,
   FolderGit2,
   Info,
   LoaderCircle,
+  Monitor,
+  Moon,
+  Palette,
   Pencil,
   Plus,
   RefreshCw,
@@ -13,28 +18,64 @@ import {
   Search,
   Server,
   ShieldCheck,
+  Sun,
   Trash2,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { fetchSettings } from '@/lib/client-api';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNow } from '@/hooks/use-now';
+import { useThemeMode } from '@/hooks/use-theme';
+import { describeError, fetchSettings, fetchSyncStatus, forceSync } from '@/lib/client-api';
 import { cn } from '@/lib/cn';
+import { formatDateTime, formatRelativeTime } from '@/lib/format';
 import { PLATFORM_LABELS } from '@/lib/platform';
+import type { ThemeMode } from '@/lib/theme';
 import {
   AUTO_REFRESH_OPTIONS,
   PLATFORM_TYPES,
   type ConnectedRepoOption,
+  type InstanceSyncStatus,
   type PlatformType,
   type SettingsPayload,
   type SettingsSaveInput,
 } from '@/lib/types';
 
-type NavSection = 'instances' | 'refresh' | 'about';
+type NavSection = 'instances' | 'appearance' | 'about';
 
 const NAV_ITEMS: Array<{ id: NavSection; label: string; icon: typeof Server }> = [
   { id: 'instances', label: '平台管理', icon: Server },
-  { id: 'refresh', label: '自动更新', icon: RefreshCw },
+  { id: 'appearance', label: '外观', icon: Palette },
   { id: 'about', label: '配置说明', icon: Info },
+];
+
+const THEME_OPTIONS: Array<{
+  mode: ThemeMode;
+  title: string;
+  subtitle: string;
+  description: string;
+  icon: typeof Sun;
+}> = [
+  {
+    mode: 'auto',
+    title: 'auto',
+    subtitle: '跟随系统',
+    description: '自动跟随操作系统的深浅色偏好，系统切换时实时联动。',
+    icon: Monitor,
+  },
+  {
+    mode: 'dark',
+    title: '黑夜',
+    subtitle: 'Dark',
+    description: '深色背景与低对比度边框，适合暗光环境与长时间使用。',
+    icon: Moon,
+  },
+  {
+    mode: 'light',
+    title: '白天',
+    subtitle: 'Light',
+    description: '明亮清爽的浅色界面，适合明亮办公环境。',
+    icon: Sun,
+  },
 ];
 
 interface RepoOptionWithInstance extends ConnectedRepoOption {
@@ -86,11 +127,23 @@ interface SettingsViewProps {
   saving: boolean;
   onClose: () => void;
   onSave: (input: SettingsSaveInput) => void;
+  /** 设置页内手动触发同步完成后回调，用于刷新工作台已展示的数据 */
+  onSynced?: () => void;
 }
 
-export function SettingsView({ payload, saving, onClose, onSave }: SettingsViewProps) {
+export function SettingsView({ payload, saving, onClose, onSave, onSynced }: SettingsViewProps) {
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const [section, setSection] = useState<NavSection>('instances');
+  const now = useNow(30_000);
+  const { mode: themeMode, effectiveTheme, setMode: setThemeMode } = useThemeMode();
+
+  // 平台同步状态：初始取设置响应中的快照，进入平台管理后轮询服务端内存状态
+  const [syncStatusMap, setSyncStatusMap] = useState<Record<string, InstanceSyncStatus>>(() =>
+    Object.fromEntries(payload.syncStatus.map((item) => [item.instanceId, item])),
+  );
+  const [pendingSyncKeys, setPendingSyncKeys] = useState<string[]>([]);
+  const [syncActionError, setSyncActionError] = useState<string | null>(null);
+  const [statusRefreshing, setStatusRefreshing] = useState(false);
 
   const [autoRefreshSeconds, setAutoRefreshSeconds] = useState(payload.settings.autoRefreshSeconds);
   const [activeInstanceId, setActiveInstanceId] = useState<string | null>(
@@ -196,6 +249,62 @@ export function SettingsView({ payload, saving, onClose, onSave }: SettingsViewP
     return !draft?.excludedRepos.includes(repo.fullName.toLowerCase());
   };
   const connectedCount = repoOptions.filter(isRepoConnected).length;
+
+  const refreshSyncStatus = useCallback(async () => {
+    try {
+      const result = await fetchSyncStatus();
+      setSyncStatusMap(Object.fromEntries(result.syncStatus.map((item) => [item.instanceId, item])));
+    } catch {
+      // 状态查询失败不打断设置页操作，保留上一次快照
+    }
+  }, []);
+
+  useEffect(() => {
+    if (section !== 'instances') return;
+    let cancelled = false;
+    void refreshSyncStatus();
+    const timer = window.setInterval(() => {
+      if (!cancelled) void refreshSyncStatus();
+    }, 4000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [section, refreshSyncStatus]);
+
+  const syncingInstanceIds = useMemo(() => {
+    const set = new Set(pendingSyncKeys);
+    for (const status of Object.values(syncStatusMap)) {
+      if (status.syncing) set.add(status.instanceId);
+    }
+    return set;
+  }, [pendingSyncKeys, syncStatusMap]);
+
+  async function handleManualSync(targetKey: string, instanceId: string | null) {
+    setPendingSyncKeys((prev) => (prev.includes(targetKey) ? prev : [...prev, targetKey]));
+    setSyncActionError(null);
+    try {
+      await forceSync(instanceId);
+      await refreshSyncStatus();
+      onSynced?.();
+    } catch (caught) {
+      setSyncActionError(`同步未完成：${describeError(caught)}`);
+      await refreshSyncStatus();
+    } finally {
+      setPendingSyncKeys((prev) => prev.filter((key) => key !== targetKey));
+    }
+  }
+
+  const overallSyncStats = useMemo(() => {
+    const list = instances
+      .map((item) => (item.id ? syncStatusMap[item.id] : undefined))
+      .filter((item): item is InstanceSyncStatus => Boolean(item));
+    return {
+      syncing: list.filter((item) => item.syncing).length,
+      error: list.filter((item) => !item.syncing && item.lastError).length,
+      synced: list.filter((item) => item.lastSyncAt !== null).length,
+    };
+  }, [instances, syncStatusMap]);
 
   function updateDraft(key: string, patch: Partial<InstanceDraft>) {
     setInstances((previous) => previous.map((item) => (item.key === key ? { ...item, ...patch } : item)));
@@ -541,6 +650,188 @@ export function SettingsView({ payload, saving, onClose, onSave }: SettingsViewP
                   </div>
                 </div>
 
+                {/* 同步情况 + 自动同步间隔（合并自原「自动更新」分区） */}
+                <div className="border-t border-border pt-7" aria-labelledby="section-sync">
+                  <div className="flex flex-wrap items-center justify-between gap-2.5">
+                    <div className="flex items-center gap-2.5">
+                      <RefreshCw className="h-4 w-4 shrink-0 text-accent" strokeWidth={1.9} aria-hidden />
+                      <h3 id="section-sync" className="text-[14px] font-semibold tracking-[-0.01em] text-text">
+                        同步情况
+                      </h3>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          setStatusRefreshing(true);
+                          await refreshSyncStatus();
+                          setStatusRefreshing(false);
+                        }}
+                        disabled={statusRefreshing}
+                        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 text-[12px] font-medium text-muted transition-colors hover:border-border-strong hover:text-text disabled:opacity-50"
+                      >
+                        <RefreshCw className={cn('h-3 w-3', statusRefreshing && 'animate-spin')} strokeWidth={1.9} aria-hidden />
+                        刷新状态
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleManualSync('__all__', null)}
+                        disabled={instances.length === 0 || syncingInstanceIds.size > 0}
+                        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-accent/35 bg-accent/10 px-3 text-[12px] font-medium text-accent transition-colors hover:bg-accent/15 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        <RefreshCw
+                          className={cn('h-3 w-3', pendingSyncKeys.includes('__all__') && 'animate-spin')}
+                          strokeWidth={2}
+                          aria-hidden
+                        />
+                        全部立即同步
+                      </button>
+                    </div>
+                  </div>
+                  <p className="mt-1.5 text-[12.5px] leading-6 text-muted">
+                    实时查看各平台的最近同步时间、缓存仓库数与同步结果，也可单独触发某个平台的同步。
+                  </p>
+
+                  <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[11px] text-faint">
+                    <span>
+                      已同步过 <span className="text-muted">{overallSyncStats.synced}</span> / {instances.length} 个平台
+                    </span>
+                    {overallSyncStats.syncing > 0 && (
+                      <span className="text-accent">同步中 {overallSyncStats.syncing}</span>
+                    )}
+                    {overallSyncStats.error > 0 && (
+                      <span className="text-warning">异常 {overallSyncStats.error}</span>
+                    )}
+                  </div>
+
+                  {syncActionError && (
+                    <p className="mt-3 flex items-start gap-1.5 rounded-lg border border-warning/30 bg-warning/[0.07] px-3 py-2 text-[11.5px] leading-5 text-warning">
+                      <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" strokeWidth={2} aria-hidden />
+                      {syncActionError}
+                    </p>
+                  )}
+
+                  <div className="mt-3 overflow-hidden rounded-xl border border-border bg-surface">
+                    {instances.length === 0 ? (
+                      <p className="px-4 py-8 text-center text-[12px] text-faint">
+                        尚未添加平台，添加平台并保存后即可查看同步情况。
+                      </p>
+                    ) : (
+                      <ul className="divide-y divide-border/70">
+                        {instances.map((item) => {
+                          const status = item.id ? syncStatusMap[item.id] : undefined;
+                          const isSyncing = Boolean(status?.syncing) || pendingSyncKeys.includes(item.key) || pendingSyncKeys.includes('__all__');
+                          const hasError = !isSyncing && Boolean(status?.lastError);
+
+                          return (
+                            <li key={`sync-${item.key}`} className="px-3.5 py-3">
+                              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                                  <span className="truncate text-[13px] font-semibold text-text">{item.label}</span>
+                                  <span className="rounded border border-border bg-surface-2 px-1.5 py-px font-mono text-[10px] leading-4 text-muted">
+                                    {PLATFORM_LABELS[item.platform]}
+                                  </span>
+                                  {isSyncing ? (
+                                    <span className="inline-flex items-center gap-1 rounded-full border border-accent/30 bg-accent/10 px-2 py-0.5 text-[10.5px] font-medium text-accent">
+                                      <LoaderCircle className="h-3 w-3 animate-spin" strokeWidth={2.2} aria-hidden />
+                                      同步中
+                                    </span>
+                                  ) : hasError ? (
+                                    <span className="inline-flex items-center gap-1 rounded-full border border-warning/30 bg-warning/10 px-2 py-0.5 text-[10.5px] font-medium text-warning">
+                                      <AlertCircle className="h-3 w-3" strokeWidth={2} aria-hidden />
+                                      同步异常
+                                    </span>
+                                  ) : status?.lastSyncAt ? (
+                                    <span className="inline-flex items-center gap-1 rounded-full border border-border bg-surface-2 px-2 py-0.5 text-[10.5px] font-medium text-muted">
+                                      <CheckCircle2 className="h-3 w-3 text-accent" strokeWidth={2} aria-hidden />
+                                      已同步
+                                    </span>
+                                  ) : (
+                                    <span className="rounded-full border border-border bg-surface-2 px-2 py-0.5 text-[10.5px] text-faint">
+                                      尚未同步
+                                    </span>
+                                  )}
+                                </div>
+
+                                <button
+                                  type="button"
+                                  onClick={() => void handleManualSync(item.key, item.id ?? null)}
+                                  disabled={!item.id || isSyncing || saving}
+                                  title={item.id ? '清空缓存并立即同步该平台' : '新平台需先保存设置后才能同步'}
+                                  className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-border bg-surface-2 px-2.5 text-[11.5px] font-medium text-muted transition-colors hover:border-border-strong hover:text-text disabled:cursor-not-allowed disabled:opacity-50"
+                                >
+                                  <RefreshCw className={cn('h-3 w-3', isSyncing && 'animate-spin')} strokeWidth={2} aria-hidden />
+                                  立即同步
+                                </button>
+                              </div>
+
+                              <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-faint">
+                                <span title={status?.lastSyncAt ? formatDateTime(status.lastSyncAt) : undefined}>
+                                  上次同步：
+                                  {status?.lastSyncAt ? formatRelativeTime(status.lastSyncAt, now) : '暂无记录'}
+                                </span>
+                                {status?.lastDurationMs !== null && status?.lastDurationMs !== undefined && (
+                                  <span>耗时 {(status.lastDurationMs / 1000).toFixed(1)}s</span>
+                                )}
+                                <span>
+                                  缓存仓库：{status?.cachedRepos !== null && status?.cachedRepos !== undefined ? `${status.cachedRepos} 个` : '未建立'}
+                                </span>
+                                <span>隐藏 {item.excludedRepos.length} 个</span>
+                              </div>
+
+                              {hasError && status?.lastError && (
+                                <p className="mt-1.5 break-words text-[11.5px] leading-5 text-warning">
+                                  错误详情：{status.lastError}
+                                  {status.lastErrorAt && (
+                                    <span className="ml-1.5 text-faint">
+                                      （{formatDateTime(status.lastErrorAt)}）
+                                    </span>
+                                  )}
+                                </p>
+                              )}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </div>
+
+                  {/* 自动同步间隔（原「自动更新」分区合并至此） */}
+                  <div className="mt-6 rounded-xl border border-border bg-surface/60 p-4">
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <h4 className="text-[13px] font-semibold text-text">自动同步间隔</h4>
+                      <span className="font-mono text-[11px] text-faint">
+                        当前：{formatInterval(autoRefreshSeconds)} · 保存设置后生效
+                      </span>
+                    </div>
+                    <p className="mt-1.5 text-[12px] leading-6 text-muted">
+                      按设定间隔自动从所有已连接实例拉取最新提交与仓库信息；设为「关闭」则仅手动同步。
+                    </p>
+                    <div className="mt-3.5 flex flex-wrap gap-2" role="group" aria-label="自动同步间隔">
+                      {AUTO_REFRESH_OPTIONS.map((seconds) => {
+                        const active = autoRefreshSeconds === seconds;
+                        return (
+                          <button
+                            key={seconds}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => setAutoRefreshSeconds(seconds)}
+                            className={cn(
+                              'inline-flex h-9 items-center gap-1.5 rounded-lg border px-3.5 text-[12.5px] font-medium transition-colors',
+                              active
+                                ? 'border-accent/45 bg-accent/12 text-accent'
+                                : 'border-border bg-surface text-muted hover:border-border-strong hover:text-text',
+                            )}
+                          >
+                            {active && <Check className="h-3.5 w-3.5" strokeWidth={2.2} aria-hidden />}
+                            {formatInterval(seconds)}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+
                 {/* 连接仓库（合并自独立分区） */}
                 <div className="border-t border-border pt-7" aria-labelledby="section-repos">
                   <div className="flex items-center gap-2.5">
@@ -670,35 +961,81 @@ export function SettingsView({ payload, saving, onClose, onSave }: SettingsViewP
               </section>
             )}
 
-            {section === 'refresh' && (
-              <section aria-labelledby="section-refresh">
-                <h2 id="section-refresh" className="text-[17px] font-semibold tracking-[-0.02em] text-text">
-                  自动更新
-                </h2>
-                <p className="mt-1.5 text-[12.5px] leading-6 text-muted">
-                  按设定间隔自动从所有已连接实例拉取最新提交与仓库信息；设为「关闭」则仅手动同步。
-                </p>
-                <div className="mt-5 flex flex-wrap gap-2" role="group" aria-label="自动更新间隔">
-                  {AUTO_REFRESH_OPTIONS.map((seconds) => {
-                    const active = autoRefreshSeconds === seconds;
+            {section === 'appearance' && (
+              <section aria-labelledby="section-appearance" className="space-y-6">
+                <div>
+                  <h2 id="section-appearance" className="text-[17px] font-semibold tracking-[-0.02em] text-text">
+                    外观
+                  </h2>
+                  <p className="mt-1.5 text-[12.5px] leading-6 text-muted">
+                    选择工作台的主题模式，点击后立即生效并保存在当前浏览器本地，无需点击「保存设置」。
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3" role="radiogroup" aria-label="主题模式">
+                  {THEME_OPTIONS.map((option) => {
+                    const Icon = option.icon;
+                    const active = themeMode === option.mode;
                     return (
                       <button
-                        key={seconds}
+                        key={option.mode}
                         type="button"
-                        aria-pressed={active}
-                        onClick={() => setAutoRefreshSeconds(seconds)}
+                        role="radio"
+                        aria-checked={active}
+                        onClick={() => setThemeMode(option.mode)}
                         className={cn(
-                          'inline-flex h-9 items-center gap-1.5 rounded-lg border px-3.5 text-[12.5px] font-medium transition-colors',
+                          'group flex flex-col rounded-xl border p-4 text-left transition-all',
                           active
-                            ? 'border-accent/45 bg-accent/12 text-accent'
-                            : 'border-border bg-surface text-muted hover:border-border-strong hover:text-text',
+                            ? 'border-accent/50 bg-accent/[0.08] shadow-[inset_0_0_0_1px_rgb(var(--accent)/0.25)]'
+                            : 'border-border bg-surface hover:border-border-strong hover:bg-surface-2',
                         )}
                       >
-                        {active && <Check className="h-3.5 w-3.5" strokeWidth={2.2} aria-hidden />}
-                        {formatInterval(seconds)}
+                        <div className="flex w-full items-center justify-between">
+                          <span
+                            className={cn(
+                              'inline-flex h-9 w-9 items-center justify-center rounded-lg border',
+                              active
+                                ? 'border-accent/40 bg-accent/15 text-accent'
+                                : 'border-border bg-surface-2 text-muted group-hover:text-text',
+                            )}
+                          >
+                            <Icon className="h-[18px] w-[18px]" strokeWidth={1.8} aria-hidden />
+                          </span>
+                          <span
+                            className={cn(
+                              'inline-flex h-[18px] w-[18px] items-center justify-center rounded-full border',
+                              active ? 'border-accent bg-accent text-accent-fg' : 'border-border-strong',
+                            )}
+                            aria-hidden
+                          >
+                            {active && <Check className="h-3 w-3" strokeWidth={3} />}
+                          </span>
+                        </div>
+                        <div className="mt-3 flex items-baseline gap-1.5">
+                          <span className="text-[14px] font-semibold text-text">{option.title}</span>
+                          <span className="font-mono text-[10.5px] text-faint">{option.subtitle}</span>
+                        </div>
+                        <p className="mt-1.5 text-[11.5px] leading-5 text-muted">{option.description}</p>
                       </button>
                     );
                   })}
+                </div>
+
+                <div className="rounded-xl border border-border bg-surface p-4 text-[12px] leading-6 text-muted">
+                  <p className="flex flex-wrap items-center gap-2">
+                    <span>当前模式：</span>
+                    <span className="rounded border border-border bg-surface-2 px-2 py-0.5 font-mono text-[11.5px] text-text">
+                      {themeMode}
+                    </span>
+                    <span className="text-faint">·</span>
+                    <span>实际生效：</span>
+                    <span className="font-medium text-text">
+                      {effectiveTheme === 'dark' ? '黑夜' : '白天'}
+                    </span>
+                  </p>
+                  <p className="mt-1.5 text-faint">
+                    首屏加载时会按此偏好恢复主题以避免闪烁；顶栏右侧的月亮 / 太阳按钮也可快速在黑夜与白天间切换。
+                  </p>
                 </div>
               </section>
             )}
@@ -783,7 +1120,11 @@ export function SettingsView({ payload, saving, onClose, onSave }: SettingsViewP
       {/* 底部保存栏 */}
       <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-border bg-surface/85 px-4 py-3 sm:px-6">
         <span className="text-[11.5px] text-faint">
-          {hasChanges ? '有未保存的更改' : '所有更改均已保存'}
+          {section === 'appearance'
+            ? '主题偏好选择后立即生效，并已自动保存在浏览器本地'
+            : hasChanges
+              ? '有未保存的更改'
+              : '所有更改均已保存'}
         </span>
         <div className="flex items-center gap-2">
           <button

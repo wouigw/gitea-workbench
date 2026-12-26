@@ -14,9 +14,11 @@ import { applyStatusChange, computeAutoStatus } from './status';
 import { extractReadmeTitle } from './readme-title';
 import { generateProjectSummary } from './summary-template';
 import { resolveTodo } from './todo';
+import { sshCloneUrl } from './repo-url';
 import type {
   CommitInfo,
   ConnectedRepoOption,
+  InstanceSyncStatus,
   Project,
   ProjectsPayload,
   ProjectStatus,
@@ -33,6 +35,10 @@ interface CacheState {
   snapshot: Snapshot | null;
   inFlight: Promise<ProjectsPayload> | null;
   version: number;
+  lastSyncAt: string | null;
+  lastError: string | null;
+  lastErrorAt: string | null;
+  lastDurationMs: number | null;
 }
 
 const globalForCache = globalThis as typeof globalThis & {
@@ -47,7 +53,15 @@ function getCacheState(instanceId: string): CacheState {
   const map = globalForCache.__giteaWorkbenchCacheByInstance;
   let state = map.get(instanceId);
   if (!state) {
-    state = { snapshot: null, inFlight: null, version: 0 };
+    state = {
+      snapshot: null,
+      inFlight: null,
+      version: 0,
+      lastSyncAt: null,
+      lastError: null,
+      lastErrorAt: null,
+      lastDurationMs: null,
+    };
     map.set(instanceId, state);
   }
   return state;
@@ -59,6 +73,10 @@ function isRepoConnected(fullName: string, excludedRepos: string[]): boolean {
 
 function cleanString(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
+}
+
+function sshFallback(htmlUrl: string, fullName: string): string {
+  return sshCloneUrl({ htmlUrl, fullName });
 }
 
 function toCount(value: unknown): number {
@@ -198,6 +216,8 @@ async function buildProject(
     fullName,
     description: cleanString(repo.description),
     htmlUrl: repoHtmlUrl,
+    cloneUrl: cleanString(repo.clone_url) || `${repoHtmlUrl}.git`,
+    sshUrl: cleanString(repo.ssh_url) || sshFallback(repoHtmlUrl, fullName),
     defaultBranch: cleanString(repo.default_branch) || 'main',
     language: cleanString(repo.language) || null,
     topics,
@@ -272,6 +292,34 @@ export async function listConnectedRepoOptions(
   return options;
 }
 
+/** 读取单个实例当前的同步与缓存状态（纯内存读取，不触发平台请求） */
+export function getInstanceSyncStatus(instanceId: string): InstanceSyncStatus {
+  const map = globalForCache.__giteaWorkbenchCacheByInstance;
+  const state = map?.get(instanceId) ?? null;
+  if (!state) {
+    return {
+      instanceId,
+      syncing: false,
+      lastSyncAt: null,
+      lastError: null,
+      lastErrorAt: null,
+      lastDurationMs: null,
+      cachedRepos: null,
+      cacheExpiresAt: null,
+    };
+  }
+  return {
+    instanceId,
+    syncing: state.inFlight !== null,
+    lastSyncAt: state.lastSyncAt,
+    lastError: state.lastError,
+    lastErrorAt: state.lastErrorAt,
+    lastDurationMs: state.lastDurationMs,
+    cachedRepos: state.snapshot ? state.snapshot.payload.projects.length : null,
+    cacheExpiresAt: state.snapshot ? new Date(state.snapshot.expiresAtMs).toISOString() : null,
+  };
+}
+
 /** 清空项目缓存（不传 instanceId 时清空全部实例） */
 export function invalidateProjectsCache(instanceId?: string): void {
   const map = globalForCache.__giteaWorkbenchCacheByInstance;
@@ -320,24 +368,38 @@ export async function getProjects(config: GiteaConfig): Promise<ProjectsPayload>
 
   const version = state.version;
 
+  const startedMs = Date.now();
   const task = (async (): Promise<ProjectsPayload> => {
-    const { projects, syncedAt } = await fetchAllProjects(config);
-    const completedMs = Date.now();
-    const expiresAtMs = completedMs + config.cacheTtlSeconds * 1000;
-    const payload: ProjectsPayload = {
-      projects,
-      syncedAt,
-      cache: {
-        ttlSeconds: config.cacheTtlSeconds,
-        expiresAt: new Date(expiresAtMs).toISOString(),
-        hit: false,
-      },
-    };
+    try {
+      const { projects, syncedAt } = await fetchAllProjects(config);
+      const completedMs = Date.now();
+      const expiresAtMs = completedMs + config.cacheTtlSeconds * 1000;
+      const payload: ProjectsPayload = {
+        projects,
+        syncedAt,
+        cache: {
+          ttlSeconds: config.cacheTtlSeconds,
+          expiresAt: new Date(expiresAtMs).toISOString(),
+          hit: false,
+        },
+      };
 
-    if (state.version === version) {
-      state.snapshot = { payload, expiresAtMs };
+      if (state.version === version) {
+        state.snapshot = { payload, expiresAtMs };
+        state.lastSyncAt = syncedAt;
+        state.lastError = null;
+        state.lastErrorAt = null;
+        state.lastDurationMs = completedMs - startedMs;
+      }
+      return payload;
+    } catch (error) {
+      if (state.version === version) {
+        state.lastError = error instanceof Error ? error.message : String(error);
+        state.lastErrorAt = new Date().toISOString();
+        state.lastDurationMs = Date.now() - startedMs;
+      }
+      throw error;
     }
-    return payload;
   })();
 
   if (state.version === version) {

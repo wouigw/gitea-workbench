@@ -45,6 +45,10 @@ export interface Project {
   fullName: string;
   description: string;
   htmlUrl: string;
+  /** HTTP(S) 克隆地址（来自平台 API，缺失时按 htmlUrl 推导） */
+  cloneUrl: string;
+  /** SSH 克隆地址（来自平台 API，缺失时按主机与 fullName 推导） */
+  sshUrl: string;
   defaultBranch: string;
   language: string | null;
   /** 仓库 Topics 全量列表（只读展示，不参与状态判定） */
@@ -175,6 +179,29 @@ export interface SettingsSaveInput {
   instances: InstanceInput[];
 }
 
+/** 单个平台实例的同步与缓存状态（服务端内存统计，不含敏感信息） */
+export interface InstanceSyncStatus {
+  instanceId: string;
+  /** 当前是否有同步 / 拉取任务在途 */
+  syncing: boolean;
+  /** 最近一次成功完成同步的时间（ISO 8601） */
+  lastSyncAt: string | null;
+  /** 最近一次同步失败的错误描述 */
+  lastError: string | null;
+  lastErrorAt: string | null;
+  /** 最近一次同步耗时（毫秒） */
+  lastDurationMs: number | null;
+  /** 当前内存缓存中的仓库数量；缓存未建立或已失效时为 null */
+  cachedRepos: number | null;
+  /** 当前缓存过期时间（ISO 8601） */
+  cacheExpiresAt: string | null;
+}
+
+export interface SyncStatusPayload {
+  syncStatus: InstanceSyncStatus[];
+  serverTime: string;
+}
+
 export interface SettingsPayload {
   settings: {
     autoRefreshSeconds: number;
@@ -182,6 +209,7 @@ export interface SettingsPayload {
   };
   instances: InstanceView[];
   repos: ConnectedRepoOption[];
+  syncStatus: InstanceSyncStatus[];
   /** 只读的 .env 部署配置（网页不可修改） */
   envConfig: {
     giteaUrl: string;

@@ -1,7 +1,7 @@
 import { getCacheTtlSeconds } from './gitea';
 import { hasEnvEncryptionKey } from './token-crypto';
 import { readSettings, resolveInstances, toInstanceView } from './settings';
-import { listConnectedRepoOptions } from './workbench-service';
+import { getInstanceSyncStatus, listConnectedRepoOptions } from './workbench-service';
 import { configFromInstance } from './gitea';
 import type { ResolvedInstance, SettingsPayload } from './types';
 
@@ -32,6 +32,7 @@ export async function buildSettingsPayload(
     },
     instances: views,
     repos,
+    syncStatus: instances.map((instance) => getInstanceSyncStatus(instance.id)),
     envConfig: {
       giteaUrl: process.env.GITEA_URL?.trim() ?? '',
       hasGiteaToken: Boolean(process.env.GITEA_TOKEN?.trim()),

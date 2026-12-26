@@ -111,6 +111,8 @@ function makeProject(overrides: Partial<Project> = {}): Project {
     fullName: 'alice/demo',
     description: '',
     htmlUrl: 'http://gitea.local/alice/demo',
+    cloneUrl: 'http://gitea.local/alice/demo.git',
+    sshUrl: 'git@gitea.local:alice/demo.git',
     defaultBranch: 'main',
     language: 'TypeScript',
     topics: ['web', 'status-active', 'cli'],

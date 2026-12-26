@@ -38,3 +38,38 @@ export function buildRepoFileUrl(project: RepoUrlContext, filePath: string): str
 export function buildRepoCommitsUrl(project: RepoUrlContext): string {
   return `${repoBaseUrl(project.htmlUrl)}/commits/branch/${encodeRepoRef(project.defaultBranch || 'main')}`;
 }
+
+export type CloneProtocol = 'http' | 'ssh';
+
+type CloneUrlContext = Pick<Project, 'htmlUrl' | 'fullName'> &
+  Partial<Pick<Project, 'cloneUrl' | 'sshUrl'>>;
+
+/** HTTP(S) 克隆地址：优先平台返回值，缺失时按仓库主页推导 `{url}.git` */
+export function httpCloneUrl(project: Pick<Project, 'htmlUrl'> & Partial<Pick<Project, 'cloneUrl'>>): string {
+  const fromApi = project.cloneUrl?.trim();
+  return fromApi || `${repoBaseUrl(project.htmlUrl)}.git`;
+}
+
+/** SSH 克隆地址：优先平台返回值，缺失时按仓库主页主机推导 scp / ssh 形式 */
+export function sshCloneUrl(project: CloneUrlContext): string {
+  const fromApi = project.sshUrl?.trim();
+  if (fromApi) return fromApi;
+
+  const fallbackName = `${project.fullName || 'owner/repo'}`.replace(/^\/+/, '');
+  const withGitSuffix = (value: string) => (value.endsWith('.git') ? value : `${value}.git`);
+  try {
+    const url = new URL(repoBaseUrl(project.htmlUrl));
+    const rawPath = url.pathname.replace(/^\/+|\/+$/g, '') || fallbackName;
+    const path = withGitSuffix(rawPath);
+    if (url.port && url.port !== '22') {
+      return `ssh://git@${url.hostname}:${url.port}/${path}`;
+    }
+    return `git@${url.hostname}:${path}`;
+  } catch {
+    return `git@localhost:${withGitSuffix(fallbackName)}`;
+  }
+}
+
+export function resolveCloneUrl(project: CloneUrlContext, protocol: CloneProtocol): string {
+  return protocol === 'ssh' ? sshCloneUrl(project) : httpCloneUrl(project);
+}

@@ -5,7 +5,10 @@ import {
   buildRepoCommitsUrl,
   buildRepoFileUrl,
   encodeRepoRef,
+  httpCloneUrl,
   repoBaseUrl,
+  resolveCloneUrl,
+  sshCloneUrl,
 } from '../repo-url';
 
 const repo = {
@@ -62,4 +65,48 @@ test('buildRepoCommitsUrl 生成 Gitea 提交历史页链接', () => {
     buildRepoCommitsUrl({ htmlUrl: 'http://gitea.local/alice/demo/', defaultBranch: 'dev/v2' }),
     'http://gitea.local/alice/demo/commits/branch/dev/v2',
   );
+});
+
+test('httpCloneUrl 优先使用平台返回地址，缺失时追加 .git', () => {
+  assert.equal(
+    httpCloneUrl({
+      htmlUrl: 'http://gitea.example.com:3000/alice/demo',
+      cloneUrl: 'http://gitea.example.com:3000/alice/demo.git',
+    }),
+    'http://gitea.example.com:3000/alice/demo.git',
+  );
+  assert.equal(
+    httpCloneUrl({ htmlUrl: 'http://gitea.local/alice/demo/' }),
+    'http://gitea.local/alice/demo.git',
+  );
+});
+
+test('sshCloneUrl 优先使用平台返回地址，缺失时按端口与主机推导', () => {
+  assert.equal(
+    sshCloneUrl({
+      htmlUrl: 'http://gitea.example.com:3000/alice/demo',
+      fullName: 'alice/demo',
+      sshUrl: 'ssh://git@gitea.example.com:2222/alice/demo.git',
+    }),
+    'ssh://git@gitea.example.com:2222/alice/demo.git',
+  );
+  assert.equal(
+    sshCloneUrl({ htmlUrl: 'https://gitea.example.com/alice/demo', fullName: 'alice/demo' }),
+    'git@gitea.example.com:alice/demo.git',
+  );
+  assert.equal(
+    sshCloneUrl({ htmlUrl: 'http://gitea.local:3000/alice/demo', fullName: 'alice/demo' }),
+    'ssh://git@gitea.local:3000/alice/demo.git',
+  );
+});
+
+test('resolveCloneUrl 按协议切换返回对应克隆链接', () => {
+  const item = {
+    htmlUrl: 'http://gitea.example.com/alice/demo',
+    fullName: 'alice/demo',
+    cloneUrl: 'http://gitea.example.com/alice/demo.git',
+    sshUrl: 'git@gitea.example.com:alice/demo.git',
+  };
+  assert.equal(resolveCloneUrl(item, 'http'), item.cloneUrl);
+  assert.equal(resolveCloneUrl(item, 'ssh'), item.sshUrl);
 });

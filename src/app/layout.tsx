@@ -21,8 +21,8 @@ export const viewport: Viewport = {
   ],
 };
 
-/** 首屏渲染前恢复主题，默认深色，避免闪烁 */
-const THEME_INIT_SCRIPT = `(function(){try{var t=localStorage.getItem('gitea-workbench-theme');if(t==='light'){document.documentElement.classList.remove('dark');}else{document.documentElement.classList.add('dark');}}catch(e){}})();`;
+/** 首屏渲染前恢复主题（auto 跟随系统，默认深色），避免闪烁 */
+const THEME_INIT_SCRIPT = `(function(){try{var t=localStorage.getItem('gitea-workbench-theme');var dark=t==='light'?false:t==='auto'?(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches):true;document.documentElement.classList.toggle('dark',dark);document.documentElement.dataset.theme=(t==='auto'||t==='light'||t==='dark')?t:'dark';}catch(e){}})();`;
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (

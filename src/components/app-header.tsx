@@ -113,7 +113,7 @@ export function AppHeader({
             type="button"
             onClick={onOpenSettings}
             aria-label="打开工作台设置"
-            title="设置：管理连接仓库与自动更新"
+            title="设置：平台管理、外观与配置说明"
             className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border bg-surface text-muted transition-colors hover:border-border-strong hover:text-text active:scale-[0.97]"
           >
             <Settings2 className="h-[17px] w-[17px]" strokeWidth={1.8} aria-hidden />

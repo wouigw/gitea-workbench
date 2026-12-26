@@ -6,6 +6,7 @@ import type {
   SettingsPayload,
   SettingsSaveInput,
   StatusUpdateResponse,
+  SyncStatusPayload,
 } from './types';
 
 export class ApiError extends Error {
@@ -85,6 +86,10 @@ export function updateProjectStatus(
 export function fetchSettings(instanceId?: string | null): Promise<SettingsPayload> {
   const query = instanceId ? `?instanceId=${encodeURIComponent(instanceId)}` : '';
   return requestJson(`/api/settings${query}`);
+}
+
+export function fetchSyncStatus(): Promise<SyncStatusPayload> {
+  return requestJson('/api/sync/status');
 }
 
 export function saveSettings(settings: SettingsSaveInput): Promise<SettingsPayload> {
