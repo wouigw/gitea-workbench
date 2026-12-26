@@ -2,6 +2,7 @@
 
 import {
   FolderGit2,
+  LoaderCircle,
   RefreshCw,
   RotateCcw,
   SearchX,
@@ -28,6 +29,7 @@ import {
   updateProjectStatus,
 } from '@/lib/client-api';
 import { cn } from '@/lib/cn';
+import { computeProjectsSignature } from '@/lib/project-signature';
 import { STATUS_META, applyStatusChange, isProjectStatus } from '@/lib/status';
 import type {
   Project,
@@ -264,6 +266,18 @@ function EmptyRepos({ onSync, syncing }: { onSync: () => void; syncing: boolean 
   );
 }
 
+function InitialSyncBanner() {
+  return (
+    <div className="flex flex-col items-center justify-center rounded-2xl border border-border bg-surface/60 px-5 py-14 text-center">
+      <LoaderCircle className="h-6 w-6 animate-spin text-accent" strokeWidth={2} aria-hidden />
+      <h2 className="mt-3 text-[15px] font-semibold text-text">服务端正在后台同步仓库数据</h2>
+      <p className="mt-1.5 max-w-sm text-[12.5px] leading-6 text-muted">
+        无需刷新或停留在加载页，同步完成后将自动展示最新内容并给出小提示。
+      </p>
+    </div>
+  );
+}
+
 function NoMatches({ onReset }: { onReset: () => void }) {
   return (
     <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-surface/45 px-5 py-16 text-center">
@@ -319,6 +333,47 @@ export function Workbench() {
   const activeInstanceIdRef = useRef<string | null>(null);
   /** 按实例缓存已拉取的项目数据，切换平台时优先读缓存，不立即触发同步 */
   const projectsCacheRef = useRef<Map<string, ProjectsPayload>>(new Map());
+  /** 当前页面已展示项目的内容指纹：轮询仅在内容变化时替换页面数据 */
+  const projectsSignatureRef = useRef<string>(computeProjectsSignature([]));
+  const serverSyncingRef = useRef(false);
+  const [serverSyncing, setServerSyncing] = useState(false);
+
+  const updateServerSyncing = useCallback((value: boolean) => {
+    serverSyncingRef.current = value;
+    setServerSyncing(value);
+  }, []);
+
+  const applyProjectsState = useCallback(
+    (
+      nextProjects: Project[],
+      nextSyncedAt: string | undefined,
+      instanceKey: string | null,
+      rawPayload?: ProjectsPayload,
+    ) => {
+      projectsSignatureRef.current = computeProjectsSignature(nextProjects);
+      setProjects(nextProjects);
+      if (nextSyncedAt) setSyncedAt(nextSyncedAt);
+
+      const cacheKey = instanceKey ?? '__all__';
+      const previous = projectsCacheRef.current.get(cacheKey);
+      projectsCacheRef.current.set(cacheKey, {
+        projects: nextProjects,
+        syncedAt: nextSyncedAt ?? previous?.syncedAt ?? new Date().toISOString(),
+        cache: rawPayload?.cache ??
+          previous?.cache ?? {
+            ttlSeconds: 300,
+            expiresAt: nextSyncedAt ?? new Date().toISOString(),
+            hit: true,
+          },
+      });
+    },
+    [],
+  );
+
+  // 手动标记等本地状态变化同步更新指纹基线，避免被后台轮询误判为外部变更
+  useEffect(() => {
+    projectsSignatureRef.current = computeProjectsSignature(projects);
+  }, [projects]);
 
   function chooseInstance(nextId: string | null) {
     activeInstanceIdRef.current = nextId;
@@ -376,31 +431,53 @@ export function Workbench() {
 
   const loadInitial = useCallback(async (isCancelled?: () => boolean) => {
     setInitialLoading(true);
+
+    // 设置接口会访问平台仓库列表（可能较慢），放在后台并行加载，不阻塞首屏已有内容
+    void fetchSettings()
+      .then((settings) => {
+        if (isCancelled?.()) return;
+        setSettingsPayload(settings);
+        if (settings.needsSetup) setSettingsOpen(true);
+        const defaultId =
+          settings.settings.activeInstanceId &&
+          settings.instances.some((item) => item.id === settings.settings.activeInstanceId)
+            ? settings.settings.activeInstanceId
+            : null;
+        if (defaultId && activeInstanceIdRef.current === null) {
+          chooseInstance(defaultId);
+          void fetchProjects(defaultId)
+            .then((next) => {
+              if (isCancelled?.() || activeInstanceIdRef.current !== defaultId) return;
+              updateServerSyncing(Boolean(next.syncing));
+              if (!next.initializing) {
+                applyProjectsState(next.projects, next.syncedAt, defaultId, next);
+              }
+            })
+            .catch(() => {});
+        }
+      })
+      .catch(() => {});
+
     try {
-      const settings = await fetchSettings();
-      const initialInstanceId =
-        settings.settings.activeInstanceId &&
-        settings.instances.some((item) => item.id === settings.settings.activeInstanceId)
-          ? settings.settings.activeInstanceId
-          : null;
-      const payload = await fetchProjects(initialInstanceId);
+      // 服务端非阻塞返回当前缓存快照，绝不等待后台同步完成
+      const payload = await fetchProjects(activeInstanceIdRef.current);
       if (isCancelled?.()) return;
-      chooseInstance(initialInstanceId);
-      cacheProjects(initialInstanceId, payload);
-      setProjects(payload.projects);
-      setSyncedAt(payload.syncedAt);
-      setSettingsPayload(settings);
+      updateServerSyncing(Boolean(payload.syncing));
+      applyProjectsState(
+        payload.projects,
+        payload.syncedAt,
+        activeInstanceIdRef.current,
+        payload,
+      );
       setError(null);
-      if (payload.needsSetup || settings.needsSetup) {
-        setSettingsOpen(true);
-      }
+      if (payload.needsSetup) setSettingsOpen(true);
     } catch (caught) {
       if (isCancelled?.()) return;
       setError(toErrorInfo(caught));
     } finally {
       if (!isCancelled?.()) setInitialLoading(false);
     }
-  }, []);
+  }, [applyProjectsState, updateServerSyncing]);
 
   useEffect(() => {
     let cancelled = false;
@@ -455,10 +532,9 @@ export function Workbench() {
     try {
       const targetId = activeInstanceIdRef.current;
       const payload = await forceSync(targetId);
-      cacheProjects(targetId, payload);
       if (activeInstanceIdRef.current !== targetId) return;
-      setProjects(payload.projects);
-      setSyncedAt(payload.syncedAt);
+      applyProjectsState(payload.projects, payload.syncedAt, targetId, payload);
+      updateServerSyncing(Boolean(payload.syncing));
       setError(null);
       setInitialLoading(false);
       pushToast('success', `同步完成，共 ${payload.projects.length} 个仓库。`);
@@ -477,15 +553,14 @@ export function Workbench() {
     try {
       const targetId = activeInstanceIdRef.current;
       const payload = await fetchProjects(targetId);
-      projectsCacheRef.current.set(targetId ?? '__all__', payload);
-      if (activeInstanceIdRef.current !== targetId) return;
-      setProjects(payload.projects);
-      setSyncedAt(payload.syncedAt);
+      updateServerSyncing(Boolean(payload.syncing));
+      if (activeInstanceIdRef.current !== targetId || payload.initializing) return;
+      applyProjectsState(payload.projects, payload.syncedAt, targetId, payload);
       setError(null);
     } catch {
       // 拉取失败不影响设置页本身，稍后用户可手动刷新
     }
-  }, []);
+  }, [applyProjectsState, updateServerSyncing]);
 
   const loadSettings = useCallback(async () => {
     try {
@@ -499,35 +574,58 @@ export function Workbench() {
     void loadSettings();
   }, [loadSettings]);
 
-  // 按设定的间隔由服务器后台自动同步；每次自动同步都给出一个小提示
-  const autoRefreshSeconds = settingsPayload?.settings.autoRefreshSeconds ?? 0;
+  // 前端不再触发强制同步，只轮询读取服务端已有缓存；仅当内容指纹变化时无刷新替换并提示
   useEffect(() => {
-    if (autoRefreshSeconds <= 0) return;
-    const timer = window.setInterval(() => {
-      if (syncingRef.current || pendingRef.current.size > 0) return;
-      syncingRef.current = true;
-      setSyncing(true);
+    let cancelled = false;
+    let timer: number | null = null;
+
+    const schedule = (delayMs: number) => {
+      if (!cancelled) timer = window.setTimeout(tick, delayMs);
+    };
+
+    const tick = async () => {
+      if (cancelled) return;
+      // 手动强制同步或手动标记保存期间跳过本轮，避免覆盖本地操作
+      if (syncingRef.current || pendingRef.current.size > 0) {
+        schedule(3000);
+        return;
+      }
+
       const targetId = activeInstanceIdRef.current;
-      void forceSync(targetId)
-        .then((payload) => {
-          cacheProjects(targetId, payload);
-          if (activeInstanceIdRef.current !== targetId) return;
-          setProjects(payload.projects);
-          setSyncedAt(payload.syncedAt);
+      try {
+        const payload = await fetchProjects(targetId);
+        if (cancelled || activeInstanceIdRef.current !== targetId) return;
+        updateServerSyncing(Boolean(payload.syncing));
+
+        if (payload.initializing) {
+          schedule(3000);
+          return;
+        }
+
+        const nextSignature = computeProjectsSignature(payload.projects);
+        if (nextSignature !== projectsSignatureRef.current) {
+          applyProjectsState(payload.projects, payload.syncedAt, targetId, payload);
           setError(null);
           setInitialLoading(false);
-          pushToast('info', `已自动同步后台数据，共 ${payload.projects.length} 个仓库。`);
-        })
-        .catch(() => {
-          pushToast('info', '本次后台自动同步未成功，稍后将自动重试。');
-        })
-        .finally(() => {
-          syncingRef.current = false;
-          setSyncing(false);
-        });
-    }, autoRefreshSeconds * 1000);
-    return () => window.clearInterval(timer);
-  }, [autoRefreshSeconds, pushToast]);
+          pushToast('info', '后台数据已同步，页面内容已更新。');
+        } else if (payload.syncedAt) {
+          // 内容未变化：不替换 projects 引用（不触发列表重绘），仅静默刷新 Last Sync 时间
+          setSyncedAt(payload.syncedAt);
+        }
+      } catch {
+        // 后台轮询失败静默忽略，保留当前已展示内容
+      }
+
+      // 服务端后台同步进行中时加密轮询（3s），平时每 15s 轻量读一次内存缓存
+      schedule(serverSyncingRef.current ? 3000 : 15000);
+    };
+
+    schedule(1500);
+    return () => {
+      cancelled = true;
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, [activeInstanceId, applyProjectsState, pushToast, updateServerSyncing]);
 
   async function handleSaveSettings(settings: SettingsSaveInput) {
     setSettingsSaving(true);
@@ -540,14 +638,22 @@ export function Workbench() {
           : null;
       chooseInstance(nextInstanceId);
       setSettingsOpen(false);
-      // 设置保存后服务端已清缓存，立即重新拉取以应用连接仓库变更
+      // 设置保存后服务端已清缓存并启动后台同步：先保留已有内容，由轮询在无感刷新后提示
       try {
         const projectsPayload = await fetchProjects(nextInstanceId);
-        cacheProjects(nextInstanceId, projectsPayload);
-        setProjects(projectsPayload.projects);
-        setSyncedAt(projectsPayload.syncedAt);
-        setError(null);
-        pushToast('success', '设置已保存并同步。');
+        updateServerSyncing(Boolean(projectsPayload.syncing));
+        if (projectsPayload.initializing && projectsPayload.projects.length === 0) {
+          pushToast('info', '设置已保存，服务端正在后台同步数据。');
+        } else {
+          applyProjectsState(
+            projectsPayload.projects,
+            projectsPayload.syncedAt,
+            nextInstanceId,
+            projectsPayload,
+          );
+          setError(null);
+          pushToast('success', '设置已保存并更新数据。');
+        }
       } catch {
         pushToast('info', '设置已保存，但拉取项目失败，请稍后重试同步。');
       }
@@ -564,8 +670,7 @@ export function Workbench() {
     // 优先从已缓存数据读取，切换平台不立即触发同步
     const cached = projectsCacheRef.current.get(nextId ?? '__all__');
     if (cached) {
-      setProjects(cached.projects);
-      setSyncedAt(cached.syncedAt);
+      applyProjectsState(cached.projects, cached.syncedAt, nextId, cached);
       setError(null);
       setInitialLoading(false);
       return;
@@ -573,12 +678,11 @@ export function Workbench() {
 
     setInitialLoading(true);
     try {
-      // 缓存未命中时仅读取服务端缓存，不执行强制同步
+      // 缓存未命中时仅非阻塞读取服务端内存快照，不执行强制同步
       const payload = await fetchProjects(nextId);
       if (activeInstanceIdRef.current !== nextId) return;
-      cacheProjects(nextId, payload);
-      setProjects(payload.projects);
-      setSyncedAt(payload.syncedAt);
+      updateServerSyncing(Boolean(payload.syncing));
+      applyProjectsState(payload.projects, payload.syncedAt, nextId, payload);
       setError(null);
     } catch (caught) {
       if (activeInstanceIdRef.current !== nextId) return;
@@ -701,10 +805,13 @@ export function Workbench() {
       <div className="flex min-h-screen flex-col">
         <AppHeader
           syncedAt={syncedAt}
-          syncing={syncing}
+          syncing={syncing || serverSyncing}
           syncDisabled={initialLoading || syncing || pendingList.length > 0}
           onSync={() => void handleSync()}
-          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenSettings={() => {
+            setSettingsOpen(true);
+            if (!settingsPayload) void loadSettings();
+          }}
           instances={settingsPayload?.instances ?? []}
           activeInstanceId={activeInstanceId}
           onInstanceSwitch={(id) => void handleInstanceSwitch(id)}
@@ -736,7 +843,11 @@ export function Workbench() {
 
             <div className="mt-5">
               {projects.length === 0 ? (
-                <EmptyRepos onSync={() => void handleSync()} syncing={syncing} />
+                serverSyncing ? (
+                  <InitialSyncBanner />
+                ) : (
+                  <EmptyRepos onSync={() => void handleSync()} syncing={syncing} />
+                )
               ) : query.trim() && baseFiltered.length === 0 ? (
                 <NoMatches onReset={resetFilters} />
               ) : view === 'board' ? (

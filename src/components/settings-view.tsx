@@ -805,7 +805,7 @@ export function SettingsView({ payload, saving, onClose, onSave, onSynced }: Set
                       </span>
                     </div>
                     <p className="mt-1.5 text-[12px] leading-6 text-muted">
-                      按设定间隔自动从所有已连接实例拉取最新提交与仓库信息；设为「关闭」则仅手动同步。
+                      由服务端后台按设定间隔自动拉取所有已连接实例的最新数据（关闭浏览器也会执行）；设为「关闭」则仅手动同步。网页仅在内容发生变化时自动无刷新更新并提示。
                     </p>
                     <div className="mt-3.5 flex flex-wrap gap-2" role="group" aria-label="自动同步间隔">
                       {AUTO_REFRESH_OPTIONS.map((seconds) => {

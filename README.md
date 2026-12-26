@@ -180,9 +180,12 @@ npm run dev
 
 ### 4. 缓存、并发与降级
 
-- **按实例隔离的内存缓存**：每个实例维护独立的 TTL 快照、in-flight Promise 与版本号。TTL 内重复请求直接命中缓存（`cache.hit = true`）；并发未命中请求共享同一个 Promise，避免重复拉取。
+- **按实例隔离的内存缓存**：每个实例维护独立的 TTL 快照、in-flight Promise 与版本号。TTL 内重复请求直接命中缓存（`cache.hit = true`）；并发未命中或强制同步请求共享同一个在途 Promise，避免重复拉取。
+- **服务端后台自动同步（`src/lib/auto-sync.ts`）**：通过 `instrumentation.ts` 与 API 懒加载启动单例定时器，按 `autoRefreshSeconds` 间隔由 Node 服务端自动全量同步（关闭浏览器也照常执行；设为 0 则关闭）。设置保存后立即重置排期并在后台按新配置同步一轮，不阻塞保存接口。
+- **非阻塞读取（stale-while-revalidate）**：`GET /api/projects` 有任何快照就立即返回（哪怕已过期，刷新在后台静默进行）；完全无快照时立即返回空列表与 `initializing: true` 并在后台启动首次同步。同步期间旧快照始终可读，页面秒开不等同步。
+- **前端无刷新增量更新**：网页只定时轮询（平时每 15s，后台同步中每 3s）读取服务端缓存，用内容指纹（FNV-1a，`src/lib/project-signature.ts`）比对 `projects`：内容未变化不替换列表引用、不弹提示；检测到变化才直接替换数据并弹出小提示，绝不整页刷新。
 - **聚合与单实例**：`GET /api/projects` 省略 `instanceId` 时并发获取全部实例并合并结果（`syncedAt` 取最新、`expiresAt` 与 `ttlSeconds` 取最小值，`cache.hit` 仅在全部实例命中时为 `true`）；指定 `instanceId` 时只返回该实例数据。
-- **强制同步**：`POST /api/sync` 清空对应实例缓存并递增版本号后重新拉取，旧请求晚返回的结果不会覆盖新缓存。
+- **强制同步**：`POST /api/sync` 手动触发立即重新拉取（供顶栏「强制同步」与设置页「立即同步」使用）；若已有同步在途则直接共享该任务，拉取期间旧快照仍对非阻塞读接口可见。
 - **连接仓库过滤（`excludedRepos`）**：分页拉完仓库列表后先按 `excludedRepos` 过滤，被停用的仓库不再请求 Topics / 提交 / 文件详情，也不在工作台显示。
 - **并发上限**：同时最多处理 5 个仓库，且同一实例的 Topics / Commits / 文件辅助请求共享信号量，最多 5 个在途；单次平台 HTTP 请求超时时间为 20 秒。
 - **单仓库降级**：某仓库的 Topics、提交或文件读取失败不会拖垮整体结果，而是记录非致命提示（`warning`）并在详情页展示；提交读取失败时用仓库更新时间估算活跃度。
@@ -195,12 +198,12 @@ npm run dev
 ## 页面与交互
 
 - **顶部导航栏（右侧操作区从左到右）**：上次同步时间（Last Sync）、**平台切换**下拉（「全部平台（聚合）」或各平台「化名 · 类型」）、强制同步按钮、设置按钮、亮暗主题切换。
-  - 平台切换优先读前端缓存（`projectsCacheRef`），未命中再走 `GET /api/projects` 读服务端缓存，**绝不触发 `POST /api/sync`**；后台按间隔自动同步时仍调用强制同步并弹出 Toast 小提示。
+  - 平台切换优先读前端缓存（`projectsCacheRef`），未命中再走 `GET /api/projects` 非阻塞读服务端缓存，**绝不触发 `POST /api/sync`**；自动同步完全由服务端后台定时器执行，网页仅在轮询发现内容变化时静默替换并弹小提示。
 - **概览卡片**：3 张指标卡 —— 总项目数（附 `N 个立项 · M 个搁置`）、进行中（附 `N 个手动 · M 个自动`）、已完结（附 `其中 N 个已在 Gitea 归档`）。
 - **设置界面**（右上角齿轮按钮，左侧导航共 3 项）：
   - **平台管理**：添加 / 编辑 / 删除 Gitea 或 GitHub 平台，设置化名、实例地址、独立令牌（附对应平台 Token 获取路径注释）与「工作台默认显示的平台」。令牌加密落盘，编辑时不重填令牌则保留原令牌。
     - 内置**同步情况**区块：实时展示各平台同步状态（同步中 / 已同步 / 同步异常 / 尚未同步）、上次同步时间、耗时、缓存仓库数与错误详情，支持「立即同步」单个平台或全部平台（每 4 秒轮询内存状态，不额外请求远端平台）。
-    - 原「自动更新」分区的**自动同步间隔**已合并到此处：关闭 / 1 / 5 / 15 / 30 / 60 分钟，默认 5 分钟（300 秒），随「保存设置」生效，每次自动同步弹出结果提示。
+    - 原「自动更新」分区的**自动同步间隔**已合并到此处：关闭 / 1 / 5 / 15 / 30 / 60 分钟，默认 5 分钟（300 秒），随「保存设置」生效。由服务端后台定时执行，网页仅在内容变化时更新并提示。
     - 底部合并了**连接仓库**区块：默认聚合列出所有平台的仓库（带平台化名标签），可逐个开关；关闭的仓库写入对应实例的 `excludedRepos`，不再采集与显示。
   - **外观**：主题支持 `auto`（跟随系统）、黑夜、白天三种模式，点击立即生效并保存在浏览器 `localStorage`，无需点击保存。
   - **配置说明**：只读展示环境变量配置状态、令牌加密方案、密钥来源（环境变量 / 自动生成）与「仓库只读 · 手动标记仅存工作台」说明。
@@ -221,7 +224,7 @@ npm run dev
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| `GET` | `/api/projects?instanceId=` | 获取项目列表（省略 `instanceId` 聚合全部实例；命中缓存直接返回；无实例时返回空列表与 `needsSetup: true`） |
+| `GET` | `/api/projects?instanceId=` | 非阻塞获取项目列表：立即返回当前内存快照（含已过期旧快照并触发后台刷新），冷启动首次同步时返回 `initializing: true` + `syncing: true`，返回 `syncing` 表示服务端后台同步状态 |
 | `POST` | `/api/sync?instanceId=` | 清空缓存并强制同步（省略 `instanceId` 同步全部实例） |
 | `GET` | `/api/sync/status` | 获取所有平台实例的内存同步状态（`syncStatus`：是否同步中、最近同步时间、最近错误、耗时、缓存仓库数与过期时间），不请求远端平台 |
 | `PATCH` | `/api/projects/{owner}/{repo}/status` | 本地保存 / 清除手动标记。Body：`{"status":"idea"\|"active"\|"paused"\|"done"\|null, "instanceId"?: string}`（`status: null` 恢复自动识别；省略 `instanceId` 时使用第一个可用实例）。返回 `{ "project": ... }`，不写远端仓库 |
@@ -296,7 +299,9 @@ npm run dev
         ├── readme-title.ts     # README 一级标题提取
         ├── settings.ts         # 多实例设置持久化与实例解析优先级
         ├── settings-payload.ts # 设置接口安全视图构造（令牌掩码）
-        ├── projects-api.ts     # 多实例项目聚合、合并与强制同步
+        ├── projects-api.ts     # 非阻塞项目快照读取（stale-while-revalidate）与多实例聚合
+        ├── auto-sync.ts        # 服务端后台定时自动同步调度器（单例）
+        ├── project-signature.ts# 项目内容指纹（FNV-1a），用于无变化不更新页面
         ├── workbench-service.ts# 单实例采集、按实例缓存、降级与手动标记保存
         ├── platform.ts         # Gitea / GitHub API 差异适配
         ├── gitea.ts            # 平台 HTTP 客户端（仅 GET）、分页与数据读取
@@ -323,7 +328,7 @@ npm run typecheck  # TypeScript 类型检查（tsc --noEmit）
 npm test           # 运行 node:test 单元测试（通过 tsx --test）
 ```
 
-`npm test` 覆盖以下 10 个测试文件：近况总结模板（`summary-template`）、状态规则（`status`）、Todo 解析（`todo`）、时区格式化（`format`）、并发限制（`concurrency`）、仓库链接（`repo-url`，含克隆地址推导）、README 标题提取（`readme-title`）、设置归一化与实例解析（`settings`）、手动标记本地持久化（`manual-status`）、主题模式归一化（`theme`）。
+`npm test` 覆盖以下 12 个测试文件：近况总结模板（`summary-template`）、状态规则（`status`）、Todo 解析（`todo`）、时区格式化（`format`）、并发限制（`concurrency`）、仓库链接（`repo-url`，含克隆地址推导）、README 标题提取（`readme-title`）、设置归一化与实例解析（`settings`）、手动标记本地持久化（`manual-status`）、主题模式归一化（`theme`）、项目内容指纹（`project-signature`）、自动同步排期（`auto-sync`）。
 
 ---
 

@@ -95,6 +95,10 @@ export interface ProjectsPayload {
   };
   /** 尚未配置任何可用 Gitea 实例时为真，前端应引导进入设置 */
   needsSetup?: boolean;
+  /** 服务端当前是否有后台同步任务在进行中 */
+  syncing?: boolean;
+  /** 服务端尚无任何快照、正在后台执行首次同步（此时 projects 为空，前端不应误判为空仓库） */
+  initializing?: boolean;
 }
 
 export interface StatusUpdateResponse {

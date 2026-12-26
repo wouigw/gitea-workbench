@@ -1,6 +1,7 @@
+import { ensureAutoSyncScheduler } from './auto-sync';
 import { configFromInstance } from './gitea';
 import { resolveInstances, resolveInstanceOrDefault } from './settings';
-import { getProjects, forceSync } from './workbench-service';
+import { forceSync, getProjectsNonBlocking } from './workbench-service';
 import type { ProjectsPayload } from './types';
 
 function emptyPayload(): ProjectsPayload {
@@ -9,12 +10,13 @@ function emptyPayload(): ProjectsPayload {
     syncedAt: new Date().toISOString(),
     cache: { ttlSeconds: 300, expiresAt: new Date().toISOString(), hit: false },
     needsSetup: true,
+    syncing: false,
+    initializing: false,
   };
 }
 
 function mergePayloads(payloads: ProjectsPayload[]): ProjectsPayload {
   if (payloads.length === 0) return emptyPayload();
-  if (payloads.length === 1) return payloads[0];
   const projects = payloads.flatMap((item) => item.projects);
   const syncedAt = payloads
     .map((item) => item.syncedAt)
@@ -31,13 +33,22 @@ function mergePayloads(payloads: ProjectsPayload[]): ProjectsPayload {
       expiresAt,
       hit: payloads.every((item) => item.cache.hit),
     },
+    syncing: payloads.some((item) => item.syncing),
+    // 仅在尚无任何可展示数据且后台仍在首次同步时标记 initializing
+    initializing: projects.length === 0 && payloads.some((item) => item.initializing),
   };
 }
 
-/** 按实例获取项目；instanceId 省略时聚合所有实例 */
-export async function getProjectsForRequest(instanceId?: string | null): Promise<ProjectsPayload> {
+/**
+ * 获取项目（非阻塞 stale-while-revalidate）：
+ * - 立即返回服务端已有快照内容；缓存过期时在后台刷新，不让页面等待同步完成
+ * - 顺便确保服务端全局自动同步定时器已启动
+ */
+export function getProjectsForRequest(instanceId?: string | null): Promise<ProjectsPayload> {
+  ensureAutoSyncScheduler();
+
   const instances = resolveInstances();
-  if (instances.length === 0) return emptyPayload();
+  if (instances.length === 0) return Promise.resolve(emptyPayload());
 
   const targets = instanceId
     ? (() => {
@@ -46,16 +57,18 @@ export async function getProjectsForRequest(instanceId?: string | null): Promise
       })()
     : instances;
 
-  if (targets.length === 0) return emptyPayload();
+  if (targets.length === 0) return Promise.resolve(emptyPayload());
 
-  const payloads = await Promise.all(
-    targets.map((instance) => getProjects(configFromInstance(instance))),
+  const payloads = targets.map((instance) =>
+    getProjectsNonBlocking(configFromInstance(instance)),
   );
-  return mergePayloads(payloads);
+  return Promise.resolve(mergePayloads(payloads));
 }
 
-/** 强制同步；instanceId 省略时同步所有实例 */
+/** 强制同步（共享在途任务，不重复拉取）；instanceId 省略时同步所有实例 */
 export async function forceSyncForRequest(instanceId?: string | null): Promise<ProjectsPayload> {
+  ensureAutoSyncScheduler();
+
   const instances = resolveInstances();
   if (instances.length === 0) return emptyPayload();
 

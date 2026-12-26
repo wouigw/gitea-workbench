@@ -1,3 +1,4 @@
+import { notifyAutoSyncSettingsChanged } from '@/lib/auto-sync';
 import { errorResponse, jsonNoStore } from '@/lib/http';
 import { configFromInstance } from '@/lib/gitea';
 import { getPlatformAdapter } from '@/lib/platform';
@@ -131,6 +132,7 @@ export async function PUT(request: Request): Promise<Response> {
 
     const saved = writeSettings(settings);
     invalidateProjectsCache();
+    notifyAutoSyncSettingsChanged();
 
     const targetId =
       typeof record.activeInstanceId === 'string' ? record.activeInstanceId : null;

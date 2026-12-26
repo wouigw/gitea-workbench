@@ -350,25 +350,10 @@ async function fetchSingleProject(
   return buildProject(repoInfo, config, limiter, Date.now());
 }
 
-/**
- * 获取工作台数据：
- * - 有效缓存直接返回（hit = true）
- * - 并发请求共享同一个 inFlight Promise，避免重复轰炸 Gitea
- * - 强制同步通过递增 version 使旧请求的结果失效
- */
-export async function getProjects(config: GiteaConfig): Promise<ProjectsPayload> {
-  const state = getCacheState(config.instanceId);
-
-  if (state.snapshot && state.snapshot.expiresAtMs > Date.now()) {
-    const payload = state.snapshot.payload;
-    return { ...payload, cache: { ...payload.cache, hit: true } };
-  }
-
-  if (state.inFlight) return state.inFlight;
-
+function startFetchProjects(config: GiteaConfig, state: CacheState): Promise<ProjectsPayload> {
   const version = state.version;
-
   const startedMs = Date.now();
+
   const task = (async (): Promise<ProjectsPayload> => {
     try {
       const { projects, syncedAt } = await fetchAllProjects(config);
@@ -382,6 +367,8 @@ export async function getProjects(config: GiteaConfig): Promise<ProjectsPayload>
           expiresAt: new Date(expiresAtMs).toISOString(),
           hit: false,
         },
+        syncing: false,
+        initializing: false,
       };
 
       if (state.version === version) {
@@ -417,13 +404,70 @@ export async function getProjects(config: GiteaConfig): Promise<ProjectsPayload>
   return task;
 }
 
-/** 清空内存缓存并重新全量拉取（POST /api/sync） */
+/**
+ * 获取工作台数据（供后台任务与等待结果的手动同步使用）：
+ * - 有效缓存直接返回；过期时若已有同步在途则共享同一个 inFlight Promise，不重复拉取
+ * - 拉取期间保留旧 snapshot，非阻塞读接口始终能立即返回旧内容
+ */
+export async function getProjects(config: GiteaConfig): Promise<ProjectsPayload> {
+  const state = getCacheState(config.instanceId);
+
+  if (state.snapshot && state.snapshot.expiresAtMs > Date.now()) {
+    const payload = state.snapshot.payload;
+    return {
+      ...payload,
+      syncing: state.inFlight !== null,
+      cache: { ...payload.cache, hit: true },
+    };
+  }
+
+  if (state.inFlight) return state.inFlight;
+  return startFetchProjects(config, state);
+}
+
+/**
+ * 非阻塞读取（stale-while-revalidate）：
+ * - 有任何已缓存快照立即返回（哪怕已过期），过期且无在途任务时在后台触发刷新
+ * - 完全没有快照时立即返回空列表 + initializing=true，并启动后台首次同步，绝不阻塞页面渲染
+ */
+export function getProjectsNonBlocking(config: GiteaConfig): ProjectsPayload {
+  const state = getCacheState(config.instanceId);
+  const nowMs = Date.now();
+
+  if (state.snapshot) {
+    if (state.snapshot.expiresAtMs <= nowMs && !state.inFlight) {
+      void startFetchProjects(config, state).catch(() => {});
+    }
+    const payload = state.snapshot.payload;
+    return {
+      ...payload,
+      syncing: state.inFlight !== null,
+      cache: { ...payload.cache, hit: true },
+    };
+  }
+
+  if (!state.inFlight) {
+    void startFetchProjects(config, state).catch(() => {});
+  }
+
+  return {
+    projects: [],
+    syncedAt: state.lastSyncAt ?? new Date(nowMs).toISOString(),
+    cache: {
+      ttlSeconds: config.cacheTtlSeconds,
+      expiresAt: new Date(nowMs + config.cacheTtlSeconds * 1000).toISOString(),
+      hit: false,
+    },
+    syncing: true,
+    initializing: true,
+  };
+}
+
+/** 强制同步：保留旧快照供非阻塞接口返回，并发调用共享同一个在途任务 */
 export async function forceSync(config: GiteaConfig): Promise<ProjectsPayload> {
   const state = getCacheState(config.instanceId);
-  state.version += 1;
-  state.snapshot = null;
-  state.inFlight = null;
-  return getProjects(config);
+  if (state.inFlight) return state.inFlight;
+  return startFetchProjects(config, state);
 }
 
 /**
