@@ -141,7 +141,10 @@ npm run dev
 | 推送 `v1.2.3` 标签 | `1.2.3`、`latest`，并自动创建 GitHub Release |
 | 手动触发 | 在 `main` 上更新 `latest`，在 `v*` 标签上推送对应版本号 |
 
-- 发布新版本：修改 `package.json` 版本号并提交，再推送对应的 `vX.Y.Z` 标签即可。
+- 发布新版本：
+  1. 生成并写入更新日志：`npm run release:changelog -- v1.2.3 --update-file`（发版前标签尚未创建时统计到当前 HEAD）
+  2. 修改 `package.json` 版本号：`npm version 1.2.3 --no-git-tag-version`
+  3. 提交以上改动，推送 `main` 并推送对应的 `vX.Y.Z` 标签即可；Release 正文直接取自根目录 `CHANGELOG.md` 中该版本的记录。
 - 发版时会根据提交记录（`feat:`、`fix:`、`perf:`、`docs:` 等）自动生成分类更新日志，写入 GitHub Release 正文并作为 `CHANGELOG.md` 附件；工作流不会再往 `main` 推送提交，保持各平台提交历史一致。
 - GitHub Release 附件提供 `amd64` / `arm64` 离线镜像压缩包（下载后 `docker load -i gitea-workbench-vX.Y.Z-amd64.tar.gz` 即可导入）以及 `SHA256SUMS.txt` 校验文件。
 

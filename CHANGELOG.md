@@ -2,6 +2,19 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，版本变更记录如下。
 
+## v1.0.15 (2026-12-28)
+
+### 🐛 问题修复
+
+- 同一仓库差异仅看提交与内容，元数据不再计入；停止自动提交 CHANGELOG 到 main，发布 v1.0.15（f485a33）
+
+### 📝 文档
+
+- 更新 CHANGELOG 至 v1.0.14（60c2bd9）
+- 更新 CHANGELOG 至 v1.0.13（cc1a360）
+
+**完整变更**：[v1.0.14...v1.0.15](https://github.com/wouigw/gitea-workbench/compare/v1.0.14...v1.0.15)
+
 ## v1.0.14 (2026-12-28)
 
 ### 🐛 问题修复

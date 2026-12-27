@@ -2,14 +2,32 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 
 const args = process.argv.slice(2);
-const tag = args.find((arg) => !arg.startsWith('--'));
+let tag = null;
+let outFile = null;
+let updateFile = false;
+let extractMode = false;
+
+for (let i = 0; i < args.length; i += 1) {
+  const arg = args[i];
+  if (arg === '--out') {
+    outFile = args[++i] ?? null;
+    continue;
+  }
+  if (arg === '--update-file') {
+    updateFile = true;
+    continue;
+  }
+  if (arg === '--extract') {
+    extractMode = true;
+    continue;
+  }
+  if (!arg.startsWith('--') && !tag) tag = arg;
+}
+
 if (!tag) {
-  console.error('用法: node changelog.mjs <tag> [--out <file>] [--update-file]');
+  console.error('用法: node changelog.mjs <tag> [--out <file>] [--update-file] [--extract]');
   process.exit(1);
 }
-const outIndex = args.indexOf('--out');
-const outFile = outIndex >= 0 ? args[outIndex + 1] : null;
-const updateFile = args.includes('--update-file');
 
 function git(...gitArgs) {
   return execFileSync('git', gitArgs, {
@@ -18,9 +36,50 @@ function git(...gitArgs) {
   }).trim();
 }
 
-function findPreviousTag(currentTag) {
+function tagExists(name) {
   try {
-    return git('describe', '--tags', '--abbrev=0', `${currentTag}^`);
+    git('rev-parse', '--verify', `refs/tags/${name}`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function stripHeading(section) {
+  return `${section.replace(/^## .*\n+/, '').trim()}\n`;
+}
+
+function readSectionFromChangelog(targetTag) {
+  if (!fs.existsSync('CHANGELOG.md')) return null;
+  const content = fs.readFileSync('CHANGELOG.md', 'utf8');
+  const matches = [...content.matchAll(/^## .*$/gm)];
+  for (let i = 0; i < matches.length; i += 1) {
+    const start = matches[i].index;
+    const end = matches[i + 1]?.index ?? content.length;
+    const section = content.slice(start, end).trim();
+    if (section.startsWith(`## ${targetTag} `) || section === `## ${targetTag}`) {
+      return section;
+    }
+  }
+  return null;
+}
+
+// 从 CHANGELOG.md 提取指定版本作为 Release 正文（发版前已写入根目录 CHANGELOG）
+if (extractMode) {
+  const section = readSectionFromChangelog(tag);
+  if (!section) {
+    console.error(`CHANGELOG.md 中未找到 ${tag} 的更新记录`);
+    process.exit(2);
+  }
+  const body = stripHeading(section);
+  if (outFile) fs.writeFileSync(outFile, body, 'utf8');
+  else process.stdout.write(body);
+  process.exit(0);
+}
+
+function findPreviousTag(reference) {
+  try {
+    return git('describe', '--tags', '--abbrev=0', reference);
   } catch {
     return null;
   }
@@ -47,8 +106,11 @@ function categorize(subject) {
   return { id: group ? group.id : 'other', text: match[3].trim() };
 }
 
-const previousTag = findPreviousTag(tag);
-const range = previousTag ? `${previousTag}..${tag}` : tag;
+// 标签已存在时统计 上一标签..该标签；发版前标签尚未创建时统计 上一标签..HEAD
+const exists = tagExists(tag);
+const endRef = exists ? tag : 'HEAD';
+const previousTag = exists ? findPreviousTag(`${tag}^`) : findPreviousTag('HEAD');
+const range = previousTag ? `${previousTag}..${endRef}` : endRef;
 
 let rawLog = '';
 try {
@@ -73,14 +135,17 @@ const commits = rawLog
       })
   : [];
 
-const date =
-  (() => {
+const date = (() => {
+  if (exists) {
     try {
-      return git('log', '-1', '--format=%ad', '--date=short', tag);
+      const tagDate = git('log', '-1', '--format=%ad', '--date=short', tag);
+      if (tagDate) return tagDate;
     } catch {
-      return new Date().toISOString().slice(0, 10);
+      // 回退到今天
     }
-  })() || new Date().toISOString().slice(0, 10);
+  }
+  return new Date().toISOString().slice(0, 10);
+})();
 
 const grouped = new Map();
 for (const commit of commits) {
