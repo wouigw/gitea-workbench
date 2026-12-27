@@ -136,7 +136,6 @@ npm run dev
 | 手动触发 | 在 `main` 上更新 `latest`，在 `v*` 标签上推送对应版本号 |
 
 - 推送 Docker Hub 需要在 GitHub 仓库 **Settings → Secrets and variables → Actions** 添加 `DOCKERHUB_TOKEN`（Docker Hub 访问令牌，权限 **Read & Write**）。
-- 镜像只保留 `latest` 与精确版本号标签，推送 `main` 时会自动清理 Docker Hub 上历史的 `sha-*` 与 `x.y` 标签。
 - 推送 GitHub Packages 使用 Actions 内置的 `GITHUB_TOKEN`，无需额外配置；首次发布后若需公开拉取，请在仓库的 Packages 设置中将包可见性设为 Public。
 - 修改 `README.md` 推送到 `main` 时，会自动同步到 Docker Hub 仓库的 Overview。
 

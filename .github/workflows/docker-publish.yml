@@ -67,31 +67,6 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-  cleanup:
-    name: Clean Legacy Docker Hub Tags
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Delete sha-* and major.minor tags
-        env:
-          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          TOKEN=$(curl -fsS -X POST https://hub.docker.com/v2/users/login \
-            -H 'Content-Type: application/json' \
-            -d "{\"username\":\"islanddddddd\",\"password\":\"${DOCKERHUB_TOKEN}\"}" | jq -r .token)
-          for i in $(seq 1 20); do
-            TAGS=$(curl -fsS -H "Authorization: Bearer ${TOKEN}" \
-              "https://hub.docker.com/v2/repositories/islanddddddd/gitea-workbench/tags?page_size=100" \
-              | jq -r '.results[].name' | grep -E '^(sha-|[0-9]+\.[0-9]+$)' || true)
-            [ -z "${TAGS}" ] && break
-            for TAG in ${TAGS}; do
-              echo "Deleting legacy tag: ${TAG}"
-              curl -fsS -X DELETE -H "Authorization: Bearer ${TOKEN}" \
-                "https://hub.docker.com/v2/repositories/islanddddddd/gitea-workbench/tags/${TAG}/" >/dev/null
-            done
-          done
-
   release:
     name: Create GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
