@@ -1,5 +1,6 @@
 services:
   workbench:
+    image: islanddddddd/gitea-workbench:latest
     build:
       context: .
       dockerfile: Dockerfile

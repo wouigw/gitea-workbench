@@ -27,7 +27,27 @@
 
 ## 快速开始
 
-### 方式一：Docker Compose（推荐）
+### 方式一：直接拉取 Docker Hub 镜像（免构建）
+
+已发布镜像 `islanddddddd/gitea-workbench`，支持 `linux/amd64` 与 `linux/arm64`（标签规则见「持续集成与镜像发布」）。
+
+```bash
+docker pull islanddddddd/gitea-workbench:latest
+
+docker run -d --name gitea-workbench \
+  --restart unless-stopped \
+  -p 3000:3000 \
+  -e GITEA_URL=http://gitea.example.com \
+  -e GITEA_TOKEN=replace_with_your_personal_access_token \
+  -e CACHE_TTL_SECONDS=300 \
+  -e TZ=Asia/Shanghai \
+  -v "$(pwd)/data:/app/data" \
+  islanddddddd/gitea-workbench:latest
+```
+
+也可以直接复用仓库内的 `docker-compose.yml`（已声明同名 `image`）：先执行 `docker compose pull` 拉取镜像，再执行 `docker compose up -d` 启动；如需在本地重新构建，则使用下一节的 `docker compose up -d --build`。
+
+### 方式二：Docker Compose 本地构建（推荐）
 
 1. 准备配置文件：
 
@@ -68,7 +88,7 @@
 >
 > **数据目录权限说明（NAS / 挂载绝对路径）**：容器初始以 root 启动，由 `docker-entrypoint.sh` 自动修复 `WORKBENCH_DATA_DIR` 属主为 `nextjs`（uid 1001）后降权运行；若宿主机文件系统 ACL 阻止 `chown`，脚本会尝试放宽目录写权限，仍不可写则回退以 root 运行。因此即便在 ZFS / NAS 绝对路径挂载下遇到 `EACCES: permission denied, open '.../.token.key'`，重建/重启容器即可自动恢复；手工修复也可在宿主机执行 `chown -R 1001:1001 <挂载目录>` 后重启容器。
 
-### 方式二：本地开发
+### 方式三：本地开发
 
 要求 Node.js 20+（推荐 22）。
 
@@ -251,9 +271,12 @@ npm run dev
 
 ```text
 .
+├── .github/
+│   └── workflows/
+│       └── docker-publish.yml  # 推送到 GitHub 后自动构建多架构镜像并推送 Docker Hub
 ├── Dockerfile                  # 多阶段构建，Node 22 Alpine + Next.js standalone，入口修权后降权 nextjs 运行
 ├── docker-entrypoint.sh        # 启动时修正挂载数据目录权限并通过 su-exec 降权运行
-├── docker-compose.yml          # 单服务编排、数据卷挂载、健康检查
+├── docker-compose.yml          # 单服务编排、数据卷挂载、健康检查（镜像同名发布至 Docker Hub）
 ├── .env.example                # 环境变量示例（仅含占位符）
 ├── next.config.ts              # output: 'standalone'
 ├── tailwind.config.ts
@@ -329,6 +352,26 @@ npm test           # 运行 node:test 单元测试（通过 tsx --test）
 ```
 
 `npm test` 覆盖以下 12 个测试文件：近况总结模板（`summary-template`）、状态规则（`status`）、Todo 解析（`todo`）、时区格式化（`format`）、并发限制（`concurrency`）、仓库链接（`repo-url`，含克隆地址推导）、README 标题提取（`readme-title`）、设置归一化与实例解析（`settings`）、手动标记本地持久化（`manual-status`）、主题模式归一化（`theme`）、项目内容指纹（`project-signature`）、自动同步排期（`auto-sync`）。
+
+---
+
+## 持续集成与镜像发布
+
+仓库通过 GitHub Actions 自动构建镜像并推送到 Docker Hub，工作流定义在 `.github/workflows/docker-publish.yml`：使用 Buildx + QEMU 构建 `linux/amd64` 与 `linux/arm64` 双架构镜像，推送到 `islanddddddd/gitea-workbench`，并使用 GitHub Actions 缓存加速重复构建。
+
+| 触发方式 | 推送的镜像标签 |
+| --- | --- |
+| 推送到 `main` 分支 | `latest`、`sha-<短提交号>` |
+| 推送 `v1.2.3` 形式的版本标签 | `1.2.3`、`1.2`、`sha-<短提交号>` |
+| 手动触发（Actions 页面 Run workflow） | `sha-<短提交号>`（在 `main` 上触发时同时更新 `latest`） |
+
+首次启用前，需在 GitHub 仓库的 **Settings → Secrets and variables → Actions → New repository secret** 中添加：
+
+| Secret 名称 | 说明 |
+| --- | --- |
+| `DOCKERHUB_TOKEN` | Docker Hub 个人访问令牌：Docker Hub → Account settings → Personal access tokens → Generate new token，权限选择 **Read & Write** |
+
+> Docker Hub 用户名已写入工作流（`islanddddddd`），只需配置令牌；若更换 Docker Hub 账号，同步修改工作流中的 `IMAGE_NAME` 即可。Docker Hub 上的 `islanddddddd/gitea-workbench` 仓库会在首次推送时自动创建，也可提前在 Docker Hub 手动创建。
 
 ---
 
