@@ -1,0 +1,33 @@
+name: Sync README to Docker Hub
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - README.md
+      - .github/workflows/dockerhub-description.yml
+  workflow_dispatch:
+
+concurrency:
+  group: dockerhub-description
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  description:
+    name: Update Docker Hub Description
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Update Docker Hub README
+        uses: peter-evans/dockerhub-description@v5
+        with:
+          username: islanddddddd
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          repository: islanddddddd/gitea-workbench
+          short-description: "Gitea / GitHub 个人项目工作台：只读聚合、状态看板与近况总结"
+          readme-filepath: ./README.md

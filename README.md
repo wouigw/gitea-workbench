@@ -40,16 +40,60 @@ docker run -d --name gitea-workbench \
 
 ### 方式二：Docker Compose 本地构建（推荐）
 
+仓库根目录的 `docker-compose.yml` 完整内容如下：
+
+```yaml
+services:
+  workbench:
+    image: islanddddddd/gitea-workbench:latest
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: gitea-workbench
+    restart: unless-stopped
+    ports:
+      - "${WORKBENCH_PORT:-3000}:3000"
+    environment:
+      GITEA_URL: ${GITEA_URL:-}
+      GITEA_TOKEN: ${GITEA_TOKEN:-}
+      CACHE_TTL_SECONDS: ${CACHE_TTL_SECONDS:-300}
+      WORKBENCH_DATA_DIR: /app/data
+      TZ: Asia/Shanghai
+    volumes:
+      - ./data:/app/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+```
+
+**`.env` 是否必须：不是必须的。** Compose 中所有变量都带默认值（`${VAR:-}`），不创建 `.env` 也能直接启动；此时 `GITEA_URL` / `GITEA_TOKEN` 为空，首次打开会进入引导态，在网页「设置 → 平台管理」中添加平台即可。
+
+| 场景 | 是否需要 `.env` |
+| --- | --- |
+| 启动后在网页中配置平台（推荐） | **不需要**，直接 `docker compose up -d --build` |
+| 用环境变量预配置默认 Gitea 实例 | **需要**，`cp .env.example .env` 并填写 `GITEA_URL`、`GITEA_TOKEN` |
+| 修改宿主机端口 `WORKBENCH_PORT` 或缓存时间 `CACHE_TTL_SECONDS` | **需要**（写入 `.env`，或在执行 compose 命令时通过 shell 环境变量传入） |
+
 ```bash
+# 无需 .env 即可启动（首次打开在网页中配置平台）
+docker compose up -d --build
+
+# 如需用 .env 预配置默认实例 / 端口
 cp .env.example .env   # 编辑其中的 GITEA_URL 与 GITEA_TOKEN
 docker compose up -d --build
 ```
 
 打开 [http://localhost:3000](http://localhost:3000)（修改 `WORKBENCH_PORT` 后访问对应端口）。
 
-- `GITEA_URL` 填实例根地址，如 `http://gitea.example.com`，不要带 `/用户名` 或 `/api/v1`；也可留空，启动后在网页「设置 → 平台管理」中添加平台。
+- `GITEA_URL` 填实例根地址，如 `http://gitea.example.com`，不要带 `/用户名` 或 `/api/v1`。
 - Gitea 在宿主机上时，容器内可填 `http://host.docker.internal:<端口>`（compose 已配置 `host-gateway`）。
 - 容器启动时会自动修正 `./data` 挂载目录属主（uid 1001）后降权运行，兼容 NAS 挂载；手工修复可执行 `chown -R 1001:1001 <数据目录>`。
+- compose 同时声明了 `image` 与 `build`：`docker compose up -d --build` 为本地构建；只想拉取 Docker Hub 镜像运行时，用 `docker compose pull && docker compose up -d`。
 
 **Personal Access Token（只读）**
 
@@ -110,6 +154,8 @@ npm run dev
 
 首次启用前需在 GitHub 仓库 **Settings → Secrets and variables → Actions** 添加 Secret `DOCKERHUB_TOKEN`（Docker Hub → Account settings → Personal access tokens，权限选 **Read & Write**）。Docker Hub 仓库会在首次推送时自动创建；用户名已写入工作流，更换账号时修改其中的 `IMAGE_NAME` 即可。
 
+README 同步：`.github/workflows/dockerhub-description.yml` 在 `README.md` 变更推送到 `main`（或手动触发）时，使用同一个 `DOCKERHUB_TOKEN` 将本文件自动同步为 Docker Hub 仓库 `islanddddddd/gitea-workbench` 的 Overview 描述与简短描述。
+
 ## 脚本与测试
 
 ```bash
@@ -124,7 +170,9 @@ npm test           # node:test 单元测试（12 个测试文件）
 
 ```text
 .
-├── .github/workflows/docker-publish.yml  # 构建并推送 Docker Hub 镜像
+├── .github/workflows/
+│   ├── docker-publish.yml                # 构建并推送 Docker Hub 镜像
+│   └── dockerhub-description.yml         # 同步 README 到 Docker Hub 仓库描述
 ├── Dockerfile                            # Node 22 Alpine + Next.js standalone 多阶段构建
 ├── docker-entrypoint.sh                  # 修正数据目录权限并降权运行
 ├── docker-compose.yml                    # 单服务编排、数据卷挂载、健康检查
