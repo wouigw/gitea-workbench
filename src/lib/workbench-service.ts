@@ -39,6 +39,8 @@ interface CacheState {
   lastError: string | null;
   lastErrorAt: string | null;
   lastDurationMs: number | null;
+  /** 按仓库缓存的详情原始数据：仓库签名未变时跳过 Topics / 提交 / TODO / README 请求 */
+  repoRaw: Map<string, RepoRawData>;
 }
 
 const globalForCache = globalThis as typeof globalThis & {
@@ -61,6 +63,7 @@ function getCacheState(instanceId: string): CacheState {
       lastError: null,
       lastErrorAt: null,
       lastDurationMs: null,
+      repoRaw: new Map(),
     };
     map.set(instanceId, state);
   }
@@ -91,18 +94,38 @@ function resolveIdentity(repo: GiteaRepository): { owner: string; name: string; 
   return { owner, name, fullName: fullName || `${owner}/${name}` };
 }
 
-async function buildProject(
+interface RepoRawData {
+  signature: string;
+  topics: string[];
+  commits: CommitInfo[];
+  totalCommits: number;
+  commitsKnown: boolean;
+  todoMarkdown: string | null;
+  readme: string | null;
+  warnings: string[];
+}
+
+/** 仓库列表里可用于判断「详情是否需要重新拉取」的轻量签名 */
+function repoSignature(repo: GiteaRepository): string {
+  return [
+    repo.pushed_at ?? '',
+    repo.updated_at ?? '',
+    repo.default_branch ?? '',
+    repo.stars_count ?? repo.stargazers_count ?? 0,
+    repo.forks_count ?? 0,
+    repo.open_issues_count ?? 0,
+  ].join('|');
+}
+
+/** 拉取单个仓库的详情原始数据（Topics / 最近提交 / TODO.md / README.md） */
+async function fetchRepoRaw(
   repo: GiteaRepository,
   config: GiteaConfig,
   limit: <T>(task: () => Promise<T>) => Promise<T>,
-  nowMs: number,
-): Promise<Project> {
-  const { owner, name, fullName } = resolveIdentity(repo);
-  const warnings: string[] = [];
-
+): Promise<RepoRawData> {
+  const { owner, name } = resolveIdentity(repo);
   const repoIsEmpty = repo.empty === true;
-  const archived = repo.archived === true;
-  const repoHtmlUrl = cleanString(repo.html_url) || `${config.baseUrl}/${fullName}`;
+  const warnings: string[] = [];
 
   /* ----------------------------- Topics ----------------------------- */
   let topics: string[] = [];
@@ -123,9 +146,7 @@ async function buildProject(
   if (!repoIsEmpty) {
     try {
       const result = await limit(() => fetchCommits(config, owner, name));
-      commits = result.commits.map((commit) =>
-        commit.htmlUrl ? commit : { ...commit, htmlUrl: `${repoHtmlUrl}/commit/${commit.sha}` },
-      );
+      commits = result.commits;
       totalCommits = result.totalCount;
     } catch {
       commitsKnown = false;
@@ -145,7 +166,41 @@ async function buildProject(
   };
 
   const [todoMarkdown, readme] = await Promise.all([safeFile('TODO.md'), safeFile('README.md')]);
-  const todo = resolveTodo(todoMarkdown, readme);
+
+  return {
+    signature: repoSignature(repo),
+    topics,
+    commits,
+    totalCommits,
+    commitsKnown,
+    todoMarkdown,
+    readme,
+    warnings,
+  };
+}
+
+/** 根据仓库元数据与详情原始数据计算项目视图（纯计算，不发起网络请求） */
+function buildProjectFromRaw(
+  repo: GiteaRepository,
+  config: GiteaConfig,
+  raw: RepoRawData,
+  nowMs: number,
+): Project {
+  const { owner, name, fullName } = resolveIdentity(repo);
+  const warnings = [...raw.warnings];
+
+  const repoIsEmpty = repo.empty === true;
+  const archived = repo.archived === true;
+  const repoHtmlUrl = cleanString(repo.html_url) || `${config.baseUrl}/${fullName}`;
+
+  const topics = raw.topics;
+  const totalCommits = raw.totalCommits;
+  const commitsKnown = raw.commitsKnown;
+  const commits = raw.commits.map((commit) =>
+    commit.htmlUrl ? commit : { ...commit, htmlUrl: `${repoHtmlUrl}/commit/${commit.sha}` },
+  );
+  const todo = resolveTodo(raw.todoMarkdown, raw.readme);
+  const readme = raw.readme;
 
   /* --------------------------- 提交指标计算 -------------------------- */
   let lastCommitAt: string | null = null;
@@ -247,6 +302,16 @@ async function buildProject(
   };
 }
 
+async function buildProject(
+  repo: GiteaRepository,
+  config: GiteaConfig,
+  limit: <T>(task: () => Promise<T>) => Promise<T>,
+  nowMs: number,
+): Promise<Project> {
+  const raw = await fetchRepoRaw(repo, config, limit);
+  return buildProjectFromRaw(repo, config, raw, nowMs);
+}
+
 function compareProjects(a: Project, b: Project): number {
   const aTime = parseTimestamp(a.lastCommitAt) ?? 0;
   const bTime = parseTimestamp(b.lastCommitAt) ?? 0;
@@ -256,6 +321,8 @@ function compareProjects(a: Project, b: Project): number {
 
 async function fetchAllProjects(
   config: GiteaConfig,
+  state: CacheState,
+  fullRefresh: boolean,
 ): Promise<{ projects: Project[]; syncedAt: string }> {
   const nowMs = Date.now();
   const allRepos = await listUserRepos(config);
@@ -263,11 +330,26 @@ async function fetchAllProjects(
     isRepoConnected(repo.full_name || `${repo.owner?.login ?? ''}/${repo.name ?? ''}`, config.excludedRepos),
   );
 
+  if (fullRefresh) state.repoRaw.clear();
+
   // 两层并发上限：最多同时处理 5 个仓库，且全局最多 5 个 Gitea 辅助请求在途
   const limiter = createLimiter(REPO_CONCURRENCY);
-  const projects = await mapWithConcurrency(repos, REPO_CONCURRENCY, (repo) =>
-    buildProject(repo, config, limiter, nowMs),
-  );
+  const nextRaw = new Map<string, RepoRawData>();
+  const projects = await mapWithConcurrency(repos, REPO_CONCURRENCY, async (repo) => {
+    const key = resolveIdentity(repo).fullName.toLowerCase();
+    const cached = state.repoRaw.get(key);
+    let raw = cached && cached.signature === repoSignature(repo) ? cached : null;
+    if (!raw) {
+      // 新仓库或 pushed_at / updated_at / 默认分支等变化时才重新拉取详情
+      raw = await fetchRepoRaw(repo, config, limiter);
+      // 有非致命失败时不缓存，下次同步会自动重试
+      if (raw.warnings.length === 0) nextRaw.set(key, raw);
+    } else {
+      nextRaw.set(key, raw);
+    }
+    return buildProjectFromRaw(repo, config, raw, nowMs);
+  });
+  state.repoRaw = nextRaw;
 
   projects.sort(compareProjects);
   return { projects, syncedAt: new Date().toISOString() };
@@ -330,6 +412,7 @@ export function invalidateProjectsCache(instanceId?: string): void {
       state.version += 1;
       state.snapshot = null;
       state.inFlight = null;
+      state.repoRaw.clear();
     }
     return;
   }
@@ -350,13 +433,17 @@ async function fetchSingleProject(
   return buildProject(repoInfo, config, limiter, Date.now());
 }
 
-function startFetchProjects(config: GiteaConfig, state: CacheState): Promise<ProjectsPayload> {
+function startFetchProjects(
+  config: GiteaConfig,
+  state: CacheState,
+  fullRefresh = false,
+): Promise<ProjectsPayload> {
   const version = state.version;
   const startedMs = Date.now();
 
   const task = (async (): Promise<ProjectsPayload> => {
     try {
-      const { projects, syncedAt } = await fetchAllProjects(config);
+      const { projects, syncedAt } = await fetchAllProjects(config, state, fullRefresh);
       const completedMs = Date.now();
       const expiresAtMs = completedMs + config.cacheTtlSeconds * 1000;
       const payload: ProjectsPayload = {
@@ -463,11 +550,17 @@ export function getProjectsNonBlocking(config: GiteaConfig): ProjectsPayload {
   };
 }
 
-/** 强制同步：保留旧快照供非阻塞接口返回，并发调用共享同一个在途任务 */
-export async function forceSync(config: GiteaConfig): Promise<ProjectsPayload> {
+/**
+ * 强制同步：保留旧快照供非阻塞接口返回，并发调用共享同一个在途任务。
+ * 默认增量同步（未变化的仓库直接复用详情缓存）；fullRefresh=true 时全量重新拉取详情。
+ */
+export async function forceSync(
+  config: GiteaConfig,
+  options: { fullRefresh?: boolean } = {},
+): Promise<ProjectsPayload> {
   const state = getCacheState(config.instanceId);
   if (state.inFlight) return state.inFlight;
-  return startFetchProjects(config, state);
+  return startFetchProjects(config, state, options.fullRefresh === true);
 }
 
 /**

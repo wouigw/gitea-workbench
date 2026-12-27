@@ -82,7 +82,7 @@ export async function forceSyncForRequest(instanceId?: string | null): Promise<P
   if (targets.length === 0) return emptyPayload();
 
   const payloads = await Promise.all(
-    targets.map((instance) => forceSync(configFromInstance(instance))),
+    targets.map((instance) => forceSync(configFromInstance(instance), { fullRefresh: true })),
   );
   return mergePayloads(payloads);
 }

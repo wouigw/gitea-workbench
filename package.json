@@ -1,6 +1,6 @@
 {
   "name": "gitea-workbench",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "private": true,
   "description": "Headless Git 个人控制台：自动同步本地 Gitea 仓库并生成项目近况看板",
   "scripts": {
