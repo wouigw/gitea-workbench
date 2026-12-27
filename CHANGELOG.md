@@ -2,6 +2,19 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，版本变更记录如下。
 
+## v1.0.11 (2026-12-28)
+
+### 🐛 问题修复
+
+- Release 完整变更改为可点击比较链接，并自动修复历史 Release，发布 v1.0.11（d45eda8）
+
+### 📝 文档
+
+- 更新 CHANGELOG 至 v1.0.10（4ee71f6）
+- 更新 CHANGELOG 至 v1.0.9（0e0f8cb）
+
+**完整变更**：[v1.0.10...v1.0.11](https://github.com/wouigw/gitea-workbench/compare/v1.0.10...v1.0.11)
+
 ## v1.0.10 (2026-12-28)
 
 ### 🔧 构建与维护
