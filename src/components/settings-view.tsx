@@ -42,6 +42,8 @@ import {
 
 type NavSection = 'instances' | 'appearance' | 'about';
 
+const GITHUB_REPO_URL = 'https://github.com/wouigw/gitea-workbench';
+
 const NAV_ITEMS: Array<{ id: NavSection; label: string; icon: typeof Server }> = [
   { id: 'instances', label: '平台管理', icon: Server },
   { id: 'appearance', label: '外观', icon: Palette },
@@ -467,12 +469,25 @@ export function SettingsView({ payload, saving, onClose, onSave, onSynced }: Set
               );
             })}
           </ul>
-          <p
-            className="mt-auto px-2.5 pb-1 pt-4 font-mono text-[10.5px] leading-4 text-faint"
-            title="当前版本"
-          >
-            v{process.env.NEXT_PUBLIC_APP_VERSION || '0.0.0'}
-          </p>
+          <div className="mt-auto flex items-center justify-between gap-2 px-2.5 pb-1 pt-4">
+            <span
+              className="font-mono text-[10.5px] leading-4 text-faint"
+              title="当前版本"
+            >
+              v{process.env.NEXT_PUBLIC_APP_VERSION || '0.0.0'}
+            </span>
+            <a
+              href={GITHUB_REPO_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              title="在 GitHub 上查看源码仓库"
+              aria-label="在 GitHub 上查看源码仓库"
+              className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium leading-4 text-faint transition-colors hover:bg-surface-2 hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+            >
+              GitHub
+              <ExternalLink className="h-3 w-3" strokeWidth={2} aria-hidden />
+            </a>
+          </div>
         </nav>
 
         {/* 右侧内容区 */}
