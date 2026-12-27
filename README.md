@@ -1,5 +1,11 @@
 # Gitea Workbench
 
+![GitHub Release](https://img.shields.io/github/v/release/wouigw/gitea-workbench)
+![Docker Pulls](https://img.shields.io/docker/pulls/islanddddddd/gitea-workbench)
+![Platform](https://img.shields.io/badge/platform-linux%2Famd64%20%7C%20linux%2Farm64-blue)
+![License](https://img.shields.io/github/license/wouigw/gitea-workbench)
+![Build](https://img.shields.io/github/actions/workflow/status/wouigw/gitea-workbench/docker-publish.yml?label=build)
+
 本地部署的 Gitea / GitHub 个人项目工作台：把多个 Gitea / GitHub 实例的仓库聚合到一个看板，自动判断项目状态、显示 Todo 进度与近况总结，也可以拖拽手动调整状态。
 
 - **只读**：不修改远端仓库，手动状态只保存在本地。
@@ -137,6 +143,7 @@ npm run dev
 
 - 发布新版本：修改 `package.json` 版本号并提交，再推送对应的 `vX.Y.Z` 标签即可。
 - 发版时会根据提交记录（`feat:`、`fix:`、`perf:`、`docs:` 等）自动生成分类更新日志，写入 GitHub Release 并更新仓库根目录的 `CHANGELOG.md`。
+- GitHub Release 附件提供 `amd64` / `arm64` 离线镜像压缩包（下载后 `docker load -i gitea-workbench-vX.Y.Z-amd64.tar.gz` 即可导入）以及 `SHA256SUMS.txt` 校验文件。
 
 - 推送 Docker Hub 需要在 GitHub 仓库 **Settings → Secrets and variables → Actions** 添加 `DOCKERHUB_TOKEN`（Docker Hub 访问令牌，权限 **Read & Write**）。
 - 推送 GitHub Packages 使用 Actions 内置的 `GITHUB_TOKEN`，无需额外配置；首次发布后若需公开拉取，请在仓库的 Packages 设置中将包可见性设为 Public。

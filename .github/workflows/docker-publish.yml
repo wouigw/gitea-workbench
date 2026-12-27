@@ -180,10 +180,31 @@ jobs:
       - name: Generate changelog
         run: node .github/scripts/changelog.mjs "${{ github.ref_name }}" --out release-notes.md --update-file
 
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: islanddddddd
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Export offline image archives and checksums
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          IMAGE="islanddddddd/gitea-workbench:${VERSION}"
+          for ARCH in amd64 arm64; do
+            docker pull --platform "linux/${ARCH}" "${IMAGE}"
+            docker save "${IMAGE}" | gzip -6 > "gitea-workbench-${GITHUB_REF_NAME}-${ARCH}.tar.gz"
+          done
+          sha256sum gitea-workbench-${GITHUB_REF_NAME}-*.tar.gz > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
           body_path: release-notes.md
+          files: |
+            gitea-workbench-${{ github.ref_name }}-amd64.tar.gz
+            gitea-workbench-${{ github.ref_name }}-arm64.tar.gz
+            SHA256SUMS.txt
 
       - name: Commit CHANGELOG.md
         run: |
