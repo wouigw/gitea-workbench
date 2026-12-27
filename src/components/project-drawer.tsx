@@ -8,8 +8,9 @@ import {
   Copy,
   ExternalLink,
   FileText,
+  FolderGit2,
   GitCommitHorizontal,
-  Link2,
+  GitCompareArrows,
   LoaderCircle,
   RotateCcw,
   TriangleAlert,
@@ -24,10 +25,8 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from 'react';
-import { ModeBadge } from '@/components/badges';
 import { MarkdownView } from '@/components/markdown-view';
-import { RepoRelationBadge } from '@/components/repo-group-badges';
-import { STATUS_STYLES, StatusDot } from '@/components/status-pill';
+import { STATUS_STYLES } from '@/components/status-pill';
 import { cn } from '@/lib/cn';
 import { formatDateKey, formatDateTime, formatRelativeTime } from '@/lib/format';
 import { memberKey, type RepoGroup } from '@/lib/project-groups';
@@ -321,93 +320,71 @@ export function ProjectDrawer({
         className="relative flex h-full w-full max-w-[720px] animate-drawer-in flex-col border-l border-border bg-bg shadow-drawer"
       >
         {/* 顶部信息与控制区 */}
-        <header className="shrink-0 border-b border-border bg-surface/75 px-5 pb-5 pt-4 backdrop-blur-xl sm:px-7 sm:pb-6 sm:pt-5">
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex min-w-0 items-center gap-2 font-mono text-[10px] uppercase tracking-[0.16em] text-faint">
-              <span className="text-accent">Repository</span>
-              <span className="h-px w-4 shrink-0 bg-border-strong" aria-hidden />
-              <span className="truncate normal-case tracking-normal">{project.fullName}</span>
-            </div>
-            <button
-              ref={closeButtonRef}
-              type="button"
-              onClick={onClose}
-              aria-label="关闭详情"
-              title="关闭（Esc）"
-              className="-mr-1 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-faint transition-colors hover:bg-surface-3 hover:text-text"
-            >
-              <X className="h-4 w-4" strokeWidth={2} aria-hidden />
-            </button>
-          </div>
-
-          {group.members.length > 1 && (
-            <div className="mt-3 flex flex-wrap items-center gap-1.5">
-              <span className="eyebrow mr-1">Platform</span>
-              {group.members.map((member) => {
-                const active = memberKey(member) === memberKey(project);
-                return (
-                  <button
-                    key={memberKey(member)}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => handleMemberSelect(memberKey(member))}
-                    title={`切换到 ${member.instanceLabel}（${STATUS_META[member.status].label}）`}
-                    className={cn(
-                      'inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-[11.5px] font-medium transition-colors',
-                      active
-                        ? 'border-accent/40 bg-accent/12 text-accent'
-                        : 'border-border bg-surface text-muted hover:border-border-strong hover:text-text',
-                    )}
-                  >
-                    <StatusDot status={member.status} className="h-1.5 w-1.5" />
-                    {member.instanceLabel}
-                  </button>
-                );
-              })}
-              <RepoRelationBadge group={group} />
-            </div>
-          )}
-
-          {group.members.length > 1 && group.differences.length > 0 && (
-            <p
-              className="mt-2 flex flex-wrap items-start gap-x-1.5 text-[11.5px] leading-5 text-warning"
-              title={`各平台差异：${group.differences.join('；')}`}
-            >
-              <span className="shrink-0 font-medium">差异：</span>
-              <span>{group.differences.join('；')}</span>
-            </p>
-          )}
-
-          <div className="mt-3 flex flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0">
-              <h2
-                id="drawer-title"
-                className="break-words text-[22px] font-semibold leading-tight tracking-[-0.03em] text-text sm:text-[25px]"
+        <header className="shrink-0 border-b border-border bg-surface/75 px-5 pb-4 pt-4 backdrop-blur-xl sm:px-7 sm:pb-5 sm:pt-5">
+          {/* 第一层：仓库身份与页面级操作 */}
+          <div className="flex items-start justify-between gap-4">
+            <div className="flex min-w-0 items-start gap-3">
+              <span
+                className="mt-0.5 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border bg-surface-2 text-muted"
+                aria-hidden
               >
-                {project.name}
-              </h2>
-              <p className="mt-1.5 font-mono text-[11px] text-faint">
-                {project.owner} / {project.name}
-              </p>
+                <FolderGit2 className="h-[18px] w-[18px]" strokeWidth={1.8} />
+              </span>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2
+                    id="drawer-title"
+                    className="break-words text-[21px] font-semibold leading-7 tracking-[-0.025em] text-text sm:text-[23px]"
+                  >
+                    {project.name}
+                  </h2>
+                  {statusProject.archived && (
+                    <span className="rounded-md border border-border bg-surface-2 px-1.5 py-0.5 text-[10px] font-medium leading-none text-faint">
+                      已归档
+                    </span>
+                  )}
+                </div>
+                <p className="mt-0.5 truncate font-mono text-[11.5px] leading-5 text-faint" title={project.fullName}>
+                  {project.fullName}
+                </p>
+              </div>
             </div>
 
-            <a
-              href={project.htmlUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-[12.5px] font-medium text-muted transition-colors hover:border-border-strong hover:text-text"
-            >
-              <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.9} aria-hidden />
-              在 {platformLabel} 打开
-            </a>
+            <div className="flex shrink-0 items-center gap-2">
+              <a
+                href={project.htmlUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 text-[12px] font-medium text-muted transition-colors hover:border-border-strong hover:text-text"
+              >
+                <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.9} aria-hidden />
+                <span className="hidden sm:inline">在 {platformLabel} 打开</span>
+                <span className="sm:hidden">打开</span>
+              </a>
+              <button
+                ref={closeButtonRef}
+                type="button"
+                onClick={onClose}
+                aria-label="关闭详情"
+                title="关闭（Esc）"
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-faint transition-colors hover:bg-surface-3 hover:text-text"
+              >
+                <X className="h-4 w-4" strokeWidth={2} aria-hidden />
+              </button>
+            </div>
           </div>
 
           {project.description && (
-            <p className="mt-3 max-w-[60ch] text-[13px] leading-6 text-muted">{project.description}</p>
+            <p
+              className="mt-2.5 line-clamp-2 max-w-[68ch] text-[12.5px] leading-5 text-muted"
+              title={project.description}
+            >
+              {project.description}
+            </p>
           )}
 
           {visibleTopics.length > 0 && (
-            <div className="mt-3 flex flex-wrap gap-1.5">
+            <div className="mt-2.5 flex flex-wrap gap-1.5">
               {visibleTopics.map((topic) => (
                 <span
                   key={topic}
@@ -419,12 +396,78 @@ export function ProjectDrawer({
             </div>
           )}
 
-          {/* 状态与克隆链接合并卡片：上下两行共用一层边框，细线分隔 */}
-          <div className="mt-4 overflow-hidden rounded-xl border border-border bg-surface">
-            <div className="flex flex-col gap-3 px-3 py-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex flex-wrap items-center gap-2">
-              <label htmlFor="drawer-status-select" className="eyebrow mr-1">
-                Status
+          {/* 第二层：平台来源切换 + 状态设置（两者职责不同，并排但视觉分开） */}
+          <div className="mt-3.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5">
+            {group.members.length > 1 && (
+              <div className="flex flex-wrap items-center gap-2.5">
+                <div
+                  role="group"
+                  aria-label="切换查看的平台来源"
+                  className="inline-flex items-center rounded-lg bg-surface-3/70 p-0.5"
+                >
+                  {group.members.map((member) => {
+                    const active = memberKey(member) === memberKey(project);
+                    return (
+                      <button
+                        key={memberKey(member)}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => handleMemberSelect(memberKey(member))}
+                        title={`查看 ${member.instanceLabel} 端的 README、提交与克隆地址`}
+                        className={cn(
+                          'inline-flex h-7 items-center rounded-md px-3 text-[12px] font-medium transition-all',
+                          active
+                            ? 'bg-surface text-text shadow-sm ring-1 ring-border'
+                            : 'text-muted hover:text-text',
+                        )}
+                      >
+                        {member.instanceLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <span
+                  className={cn(
+                    'inline-flex items-center gap-1 text-[11.5px]',
+                    group.relation === 'same-with-differences' || group.relation === 'different'
+                      ? 'text-warning'
+                      : 'text-faint',
+                  )}
+                  title={
+                    group.relation === 'same'
+                      ? '各平台提交记录一致，属于同一仓库'
+                      : group.differences.length > 0
+                        ? `各平台差异：${group.differences.join('；')}`
+                        : '同名仓库在各平台的对应关系'
+                  }
+                >
+                  {group.relation === 'same-with-differences' || group.relation === 'different' ? (
+                    <TriangleAlert className="h-3 w-3 shrink-0" strokeWidth={1.9} aria-hidden />
+                  ) : (
+                    <GitCompareArrows className="h-3 w-3 shrink-0" strokeWidth={1.8} aria-hidden />
+                  )}
+                  {group.relation === 'same'
+                    ? '内容一致'
+                    : group.relation === 'same-with-differences'
+                      ? '存在差异'
+                      : group.relation === 'different'
+                        ? '同名不同内容'
+                        : '同名仓库'}
+                </span>
+              </div>
+            )}
+
+            <div
+              className="flex flex-wrap items-center gap-2"
+              title={
+                group.members.length > 1
+                  ? '手动调整状态后，同名仓库在各平台的标记会同步更新'
+                  : undefined
+              }
+            >
+              <label htmlFor="drawer-status-select" className="text-[12px] text-muted">
+                状态
               </label>
 
               <div className="relative inline-flex items-center">
@@ -441,7 +484,7 @@ export function ProjectDrawer({
                   onChange={handleSelectChange}
                   disabled={pending}
                   aria-label="切换项目状态"
-                  className="h-9 appearance-none rounded-lg border border-border bg-surface-2 pl-7 pr-8 text-[12.5px] font-medium text-text transition-colors hover:border-border-strong focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/15 focus-visible:outline-none disabled:cursor-wait disabled:opacity-60"
+                  className="h-8 appearance-none rounded-lg border border-border bg-surface pl-7 pr-7 text-[12px] font-medium text-text transition-colors hover:border-border-strong focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/15 focus-visible:outline-none disabled:cursor-wait disabled:opacity-60"
                 >
                   {!statusProject.manual && (
                     <option value={AUTO_SELECT_VALUE}>
@@ -450,31 +493,15 @@ export function ProjectDrawer({
                   )}
                   {STATUS_ORDER.map((status) => (
                     <option key={status} value={status}>
-                      {STATUS_META[status].label} · {STATUS_META[status].english}
+                      {STATUS_META[status].label}
                     </option>
                   ))}
                 </select>
                 <ChevronDown
-                  className="pointer-events-none absolute right-2.5 h-3.5 w-3.5 text-faint"
+                  className="pointer-events-none absolute right-2 h-3.5 w-3.5 text-faint"
                   strokeWidth={1.9}
                   aria-hidden
                 />
-              </div>
-
-              <ModeBadge manual={statusProject.manual} />
-
-              {statusProject.archived && (
-                <span className="rounded-md border border-border bg-surface-2 px-1.5 py-0.5 text-[10px] font-medium leading-none text-faint">
-                  已归档
-                </span>
-              )}
-
-                {pending && (
-                  <span className="inline-flex items-center gap-1.5 text-[11px] text-faint">
-                    <LoaderCircle className="h-3 w-3 animate-spin" strokeWidth={2} aria-hidden />
-                    正在保存标记…
-                  </span>
-                )}
               </div>
 
               {statusProject.manual && (
@@ -482,75 +509,88 @@ export function ProjectDrawer({
                   type="button"
                   onClick={() => onStatusChange(group, null)}
                   disabled={pending}
-                  title="清除该仓库在工作台服务器的手动标记，交还给自动规则判断"
-                  className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-border bg-surface-2 px-3 text-[12px] font-medium text-muted transition-colors hover:border-accent/40 hover:text-text disabled:cursor-wait disabled:opacity-55"
+                  title="清除手动标记，恢复按提交活跃度自动识别"
+                  className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg px-2 text-[11.5px] font-medium text-muted transition-colors hover:bg-surface-3 hover:text-text disabled:cursor-wait disabled:opacity-55"
                 >
-                  <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.9} aria-hidden />
-                  恢复自动识别
+                  <RotateCcw className="h-3 w-3" strokeWidth={1.9} aria-hidden />
+                  恢复自动
                 </button>
               )}
+
+              {pending && (
+                <span className="inline-flex items-center gap-1 text-[11px] text-faint">
+                  <LoaderCircle className="h-3 w-3 animate-spin" strokeWidth={2} aria-hidden />
+                  保存中…
+                </span>
+              )}
+            </div>
+          </div>
+
+          {group.members.length > 1 && group.differences.length > 0 && (
+            <p
+              className="mt-2 line-clamp-2 text-[11px] leading-4 text-warning"
+              title={`各平台差异：${group.differences.join('；')}`}
+            >
+              差异：{group.differences.join('；')}
+            </p>
+          )}
+
+          {/* 第三层：轻量克隆地址条 */}
+          <div className="mt-3 flex items-center gap-2 rounded-lg border border-border bg-surface px-2 py-1.5">
+            <div
+              role="group"
+              aria-label="克隆协议"
+              className="flex shrink-0 items-center rounded-md bg-surface-3/70 p-0.5"
+            >
+              {(['http', 'ssh'] as const).map((protocol) => {
+                const active = cloneProtocol === protocol;
+                return (
+                  <button
+                    key={protocol}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => handleProtocolChange(protocol)}
+                    className={cn(
+                      'h-6 rounded px-2 font-mono text-[10.5px] font-semibold uppercase transition-colors',
+                      active ? 'bg-surface text-text shadow-sm' : 'text-muted hover:text-text',
+                    )}
+                  >
+                    {protocol}
+                  </button>
+                );
+              })}
             </div>
 
-            {/* 克隆链接子行：与状态行同卡，使用浅色底与顶部分隔线形成层级 */}
-            <div className="flex items-center gap-2 border-t border-border/70 bg-surface-2/45 px-3 py-2">
-              <div
-                role="group"
-                aria-label="克隆协议"
-                className="flex shrink-0 items-center rounded-lg border border-border bg-surface p-0.5"
-              >
-                {(['http', 'ssh'] as const).map((protocol) => {
-                  const active = cloneProtocol === protocol;
-                  return (
-                    <button
-                      key={protocol}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => handleProtocolChange(protocol)}
-                      className={cn(
-                        'h-6 rounded-md px-2 font-mono text-[10.5px] font-semibold uppercase transition-colors',
-                        active
-                          ? 'bg-accent text-accent-fg shadow-sm'
-                          : 'text-muted hover:text-text',
-                      )}
-                    >
-                      {protocol}
-                    </button>
-                  );
-                })}
-              </div>
+            <code
+              className="min-w-0 flex-1 select-all truncate font-mono text-[11.5px] leading-6 text-muted"
+              title={cloneUrl}
+              aria-label={`${cloneProtocol.toUpperCase()} 克隆地址`}
+            >
+              {cloneUrl}
+            </code>
 
-              <Link2 className="hidden h-3.5 w-3.5 shrink-0 text-faint sm:block" strokeWidth={1.9} aria-hidden />
-              <code
-                className="min-w-0 flex-1 select-all truncate font-mono text-[11.5px] leading-6 text-muted"
-                title={cloneUrl}
-                aria-label={`${cloneProtocol.toUpperCase()} 克隆地址`}
-              >
-                {cloneUrl}
-              </code>
-
-              <button
-                type="button"
-                onClick={() => void handleCopyCloneUrl()}
-                title={copyFailed ? '复制失败，请选中链接手动复制' : `复制 ${cloneProtocol.toUpperCase()} 克隆地址`}
-                className={cn(
-                  'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-[11.5px] font-medium transition-colors',
-                  copied
-                    ? 'border-accent/40 bg-accent/10 text-accent'
-                    : copyFailed
-                      ? 'border-warning/40 bg-warning/10 text-warning'
-                      : 'border-border bg-surface text-muted hover:border-border-strong hover:text-text',
-                )}
-              >
-                {copied ? (
-                  <Check className="h-3.5 w-3.5" strokeWidth={2.2} aria-hidden />
-                ) : copyFailed ? (
-                  <TriangleAlert className="h-3.5 w-3.5" strokeWidth={1.9} aria-hidden />
-                ) : (
-                  <Copy className="h-3 w-3" strokeWidth={1.9} aria-hidden />
-                )}
-                <span>{copied ? '已复制' : copyFailed ? '复制失败' : '复制'}</span>
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => void handleCopyCloneUrl()}
+              title={copyFailed ? '复制失败，请选中链接手动复制' : `复制 ${cloneProtocol.toUpperCase()} 克隆地址`}
+              className={cn(
+                'inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-[11.5px] font-medium transition-colors',
+                copied
+                  ? 'bg-accent/10 text-accent'
+                  : copyFailed
+                    ? 'bg-warning/10 text-warning'
+                    : 'text-muted hover:bg-surface-3 hover:text-text',
+              )}
+            >
+              {copied ? (
+                <Check className="h-3.5 w-3.5" strokeWidth={2.2} aria-hidden />
+              ) : copyFailed ? (
+                <TriangleAlert className="h-3.5 w-3.5" strokeWidth={1.9} aria-hidden />
+              ) : (
+                <Copy className="h-3 w-3" strokeWidth={1.9} aria-hidden />
+              )}
+              <span>{copied ? '已复制' : copyFailed ? '失败' : '复制'}</span>
+            </button>
           </div>
         </header>
 
