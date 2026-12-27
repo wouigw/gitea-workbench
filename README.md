@@ -131,9 +131,9 @@ npm run dev
 
 | 触发方式 | 镜像标签 |
 | --- | --- |
-| 推送到 `main` | `latest`、`sha-<短提交号>` |
-| 推送 `v1.2.3` 标签 | `1.2.3`、`1.2`、`sha-<短提交号>`，并自动创建 GitHub Release |
-| 手动触发 | `sha-<短提交号>`（在 `main` 上同时更新 `latest`） |
+| 推送到 `main` | `latest` |
+| 推送 `v1.2.3` 标签 | `1.2.3`，并自动创建 GitHub Release |
+| 手动触发 | 在 `main` 上更新 `latest`，在 `v*` 标签上推送对应版本号 |
 
 - 推送 Docker Hub 需要在 GitHub 仓库 **Settings → Secrets and variables → Actions** 添加 `DOCKERHUB_TOKEN`（Docker Hub 访问令牌，权限 **Read & Write**）。
 - 推送 GitHub Packages 使用 Actions 内置的 `GITHUB_TOKEN`，无需额外配置；首次发布后若需公开拉取，请在仓库的 Packages 设置中将包可见性设为 Public。
