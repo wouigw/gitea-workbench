@@ -627,7 +627,7 @@ export function Workbench() {
     };
   }, [activeInstanceId, applyProjectsState, pushToast, updateServerSyncing]);
 
-  async function handleSaveSettings(settings: SettingsSaveInput) {
+  async function handleSaveSettings(settings: SettingsSaveInput): Promise<boolean> {
     setSettingsSaving(true);
     try {
       const payload = await saveSettings(settings);
@@ -637,13 +637,12 @@ export function Workbench() {
           ? payload.settings.activeInstanceId
           : null;
       chooseInstance(nextInstanceId);
-      setSettingsOpen(false);
-      // 设置保存后服务端已清缓存并启动后台同步：先保留已有内容，由轮询在无感刷新后提示
+      // 保存后不退出设置页，由设置页在更新后的 payload 上继续操作（编辑、同步等）
       try {
         const projectsPayload = await fetchProjects(nextInstanceId);
         updateServerSyncing(Boolean(projectsPayload.syncing));
         if (projectsPayload.initializing && projectsPayload.projects.length === 0) {
-          pushToast('info', '设置已保存，服务端正在后台同步数据。');
+          pushToast('success', '设置已保存，服务端正在后台同步数据。');
         } else {
           applyProjectsState(
             projectsPayload.projects,
@@ -652,14 +651,16 @@ export function Workbench() {
             projectsPayload,
           );
           setError(null);
-          pushToast('success', '设置已保存并更新数据。');
+          pushToast('success', '设置已保存。');
         }
       } catch {
-        pushToast('info', '设置已保存，但拉取项目失败，请稍后重试同步。');
+        pushToast('success', '设置已保存，稍后会自动同步数据。');
       }
       setInitialLoading(false);
+      return true;
     } catch (caught) {
       pushToast('error', `保存设置失败：${describeError(caught)}`);
+      return false;
     } finally {
       setSettingsSaving(false);
     }
@@ -900,7 +901,7 @@ export function Workbench() {
           payload={settingsPayload}
           saving={settingsSaving}
           onClose={() => setSettingsOpen(false)}
-          onSave={(settings) => void handleSaveSettings(settings)}
+          onSave={handleSaveSettings}
           onSynced={() => void handleSettingsSynced()}
         />
       )}

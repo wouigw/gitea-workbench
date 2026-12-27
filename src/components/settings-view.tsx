@@ -128,7 +128,7 @@ interface SettingsViewProps {
   payload: SettingsPayload;
   saving: boolean;
   onClose: () => void;
-  onSave: (input: SettingsSaveInput) => void;
+  onSave: (input: SettingsSaveInput) => void | Promise<boolean>;
   /** 设置页内手动触发同步完成后回调，用于刷新工作台已展示的数据 */
   onSynced?: () => void;
 }
@@ -165,6 +165,22 @@ export function SettingsView({ payload, saving, onClose, onSave, onSynced }: Set
     [instances],
   );
   const savedIdsKey = savedInstanceIds.join(',');
+
+  // 保存成功后父组件会传入新的 payload：用已保存数据重置草稿，并退出编辑态
+  const lastPayloadRef = useRef(payload);
+  useEffect(() => {
+    if (lastPayloadRef.current === payload) return;
+    lastPayloadRef.current = payload;
+    setAutoRefreshSeconds(payload.settings.autoRefreshSeconds);
+    setActiveInstanceId(payload.settings.activeInstanceId);
+    setInstances(payload.instances.map(toDraft));
+    setEditingKey(null);
+    setSyncStatusMap((previous) => {
+      const next = { ...previous };
+      for (const status of payload.syncStatus) next[status.instanceId] = status;
+      return next;
+    });
+  }, [payload]);
 
   const hasChangesRef = useRef(false);
 
@@ -352,7 +368,7 @@ export function SettingsView({ payload, saving, onClose, onSave, onSynced }: Set
     updateDraft(draft.key, { excludedRepos: Array.from(next).sort() });
   }
 
-  function handleSave() {
+  async function handleSave(): Promise<boolean> {
     const input: SettingsSaveInput = {
       autoRefreshSeconds,
       activeInstanceId: activeInstanceId && instances.some((i) => i.id === activeInstanceId) ? activeInstanceId : null,
@@ -365,7 +381,13 @@ export function SettingsView({ payload, saving, onClose, onSave, onSynced }: Set
         excludedRepos: item.excludedRepos,
       })),
     };
-    onSave(input);
+    const result = await onSave(input);
+    return result !== false;
+  }
+
+  async function handleFinishEditing() {
+    const saved = await handleSave();
+    if (saved) setEditingKey(null);
   }
 
   const hasChanges =
@@ -586,10 +608,16 @@ export function SettingsView({ payload, saving, onClose, onSave, onSynced }: Set
                               </button>
                               <button
                                 type="button"
-                                onClick={() => setEditingKey(null)}
-                                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3 text-[12px] font-semibold text-accent-fg hover:brightness-105"
+                                onClick={() => void handleFinishEditing()}
+                                disabled={saving}
+                                title="保存设置并完成编辑"
+                                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3 text-[12px] font-semibold text-accent-fg hover:brightness-105 disabled:cursor-wait disabled:opacity-60"
                               >
-                                <Check className="h-3.5 w-3.5" strokeWidth={2.2} aria-hidden />
+                                {saving ? (
+                                  <LoaderCircle className="h-3.5 w-3.5 animate-spin" strokeWidth={2.2} aria-hidden />
+                                ) : (
+                                  <Check className="h-3.5 w-3.5" strokeWidth={2.2} aria-hidden />
+                                )}
                                 完成编辑
                               </button>
                             </div>
@@ -1175,7 +1203,7 @@ export function SettingsView({ payload, saving, onClose, onSave, onSynced }: Set
           </button>
           <button
             type="button"
-            onClick={handleSave}
+            onClick={() => void handleSave()}
             disabled={saving}
             className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-accent px-4 text-[12.5px] font-semibold text-accent-fg transition-[filter,transform] hover:brightness-105 active:scale-[0.98] disabled:cursor-wait disabled:opacity-60"
           >
