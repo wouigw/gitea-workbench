@@ -1,10 +1,10 @@
 # Gitea Workbench
 
-![GitHub Release](https://img.shields.io/github/v/release/wouigw/gitea-workbench)
-![Docker Pulls](https://img.shields.io/docker/pulls/islanddddddd/gitea-workbench)
-![Platform](https://img.shields.io/badge/platform-linux%2Famd64%20%7C%20linux%2Farm64-blue)
-![License](https://img.shields.io/github/license/wouigw/gitea-workbench)
-![Build](https://img.shields.io/github/actions/workflow/status/wouigw/gitea-workbench/docker-publish.yml?label=build)
+![GitHub Release](https://badgen.net/github/release/wouigw/gitea-workbench)
+![Docker Pulls](https://badgen.net/docker/pulls/islanddddddd/gitea-workbench)
+![Platform](https://badgen.net/badge/platform/linux%2Famd64%20%7C%20linux%2Farm64/blue?icon=docker)
+![License](https://badgen.net/github/license/wouigw/gitea-workbench)
+![Build](https://github.com/wouigw/gitea-workbench/actions/workflows/docker-publish.yml/badge.svg)
 
 本地部署的 Gitea / GitHub 个人项目工作台：把多个 Gitea / GitHub 实例的仓库聚合到一个看板，自动判断项目状态、显示 Todo 进度与近况总结，也可以拖拽手动调整状态。
 
