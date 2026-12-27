@@ -2,6 +2,27 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，版本变更记录如下。
 
+## v1.0.14 (2026-12-28)
+
+### 🐛 问题修复
+
+- 同一仓库仅依据仓库名与提交记录判断，移除 README 兜底，发布 v1.0.14（4a521bd）
+
+**完整变更**：[v1.0.13...v1.0.14](https://github.com/wouigw/gitea-workbench/compare/v1.0.13...v1.0.14)
+
+## v1.0.13 (2026-12-28)
+
+### 🐛 问题修复
+
+- 修正 GitHub 提交总数统计（per_page=1 探测 Link）并忽略 status-* Topics 差异，发布 v1.0.13（4f81e31）
+
+### 📝 文档
+
+- 更新 CHANGELOG 至 v1.0.12（f792484）
+- 更新 CHANGELOG 至 v1.0.11（4e5b729）
+
+**完整变更**：[v1.0.12...v1.0.13](https://github.com/wouigw/gitea-workbench/compare/v1.0.12...v1.0.13)
+
 ## v1.0.12 (2026-12-28)
 
 ### ✨ 新功能
