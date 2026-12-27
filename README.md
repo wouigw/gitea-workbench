@@ -16,9 +16,12 @@
 
 ## 快速开始
 
-### 方式一：直接拉取 Docker Hub 镜像（免构建）
+### 方式一：直接拉取镜像（免构建）
 
-镜像 `islanddddddd/gitea-workbench`，支持 `linux/amd64` 与 `linux/arm64`。
+镜像同时发布在 Docker Hub 与 GitHub Packages，均支持 `linux/amd64` 与 `linux/arm64`：
+
+- Docker Hub：`islanddddddd/gitea-workbench`
+- GitHub Packages：`ghcr.io/wouigw/gitea-workbench`
 
 ```bash
 docker run -d --name gitea-workbench \
@@ -30,7 +33,7 @@ docker run -d --name gitea-workbench \
   islanddddddd/gitea-workbench:latest
 ```
 
-使用仓库内 `docker-compose.yml` 时，可执行 `docker compose pull && docker compose up -d` 直接拉取镜像运行。
+也可换成 `ghcr.io/wouigw/gitea-workbench:latest`，或指定版本号如 `:1.0.1`。使用仓库内 `docker-compose.yml` 时，可执行 `docker compose pull && docker compose up -d` 直接拉取镜像运行。
 
 ### 方式二：Docker Compose 本地构建（推荐）
 
@@ -124,15 +127,16 @@ npm run dev
 
 ## 镜像发布
 
-推送 `main` 后，GitHub Actions 自动构建 `linux/amd64` / `linux/arm64` 镜像并推送到 Docker Hub：
+推送 `main` 或版本标签后，GitHub Actions 自动构建 `linux/amd64` / `linux/arm64` 镜像，并同时推送到 Docker Hub（`islanddddddd/gitea-workbench`）与 GitHub Packages（`ghcr.io/wouigw/gitea-workbench`）：
 
 | 触发方式 | 镜像标签 |
 | --- | --- |
 | 推送到 `main` | `latest`、`sha-<短提交号>` |
-| 推送 `v1.2.3` 标签 | `1.2.3`、`1.2`、`sha-<短提交号>` |
+| 推送 `v1.2.3` 标签 | `1.2.3`、`1.2`、`sha-<短提交号>`，并自动创建 GitHub Release |
 | 手动触发 | `sha-<短提交号>`（在 `main` 上同时更新 `latest`） |
 
-- 需要在 GitHub 仓库 **Settings → Secrets and variables → Actions** 添加 `DOCKERHUB_TOKEN`（Docker Hub 访问令牌，权限 **Read & Write**）。
+- 推送 Docker Hub 需要在 GitHub 仓库 **Settings → Secrets and variables → Actions** 添加 `DOCKERHUB_TOKEN`（Docker Hub 访问令牌，权限 **Read & Write**）。
+- 推送 GitHub Packages 使用 Actions 内置的 `GITHUB_TOKEN`，无需额外配置；首次发布后若需公开拉取，请在仓库的 Packages 设置中将包可见性设为 Public。
 - 修改 `README.md` 推送到 `main` 时，会自动同步到 Docker Hub 仓库的 Overview。
 
 ## 开发命令
