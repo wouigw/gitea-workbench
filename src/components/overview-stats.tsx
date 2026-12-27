@@ -3,7 +3,7 @@
 import { CircleCheck, CirclePlay, Layers, type LucideIcon } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { formatClock, formatRelativeTime } from '@/lib/format';
-import type { Project } from '@/lib/types';
+import type { RepoGroup } from '@/lib/project-groups';
 
 type Tone = 'neutral' | 'accent' | 'done';
 
@@ -57,21 +57,23 @@ function StatCard({
 }
 
 interface OverviewStatsProps {
-  projects: Project[];
+  groups: RepoGroup[];
   syncedAt: string | null;
   now: number;
 }
 
-export function OverviewStats({ projects, syncedAt, now }: OverviewStatsProps) {
-  const total = projects.length;
-  const idea = projects.filter((project) => project.status === 'idea').length;
-  const paused = projects.filter((project) => project.status === 'paused').length;
-  const activeProjects = projects.filter((project) => project.status === 'active');
-  const doneProjects = projects.filter((project) => project.status === 'done');
+export function OverviewStats({ groups, syncedAt, now }: OverviewStatsProps) {
+  const total = groups.length;
+  const totalRepos = groups.reduce((sum, group) => sum + group.members.length, 0);
+  const idea = groups.filter((group) => group.primary.status === 'idea').length;
+  const paused = groups.filter((group) => group.primary.status === 'paused').length;
+  const activeGroups = groups.filter((group) => group.primary.status === 'active');
+  const doneGroups = groups.filter((group) => group.primary.status === 'done');
 
-  const manualActive = activeProjects.filter((project) => project.manual).length;
-  const autoActive = activeProjects.length - manualActive;
-  const archivedDone = doneProjects.filter((project) => project.archived).length;
+  const manualActive = activeGroups.filter((group) => group.primary.manual).length;
+  const autoActive = activeGroups.length - manualActive;
+  const archivedDone = doneGroups.filter((group) => group.primary.archived).length;
+  const groupedCount = groups.filter((group) => group.members.length > 1).length;
 
   const cards: Array<{
     code: string;
@@ -85,16 +87,21 @@ export function OverviewStats({ projects, syncedAt, now }: OverviewStatsProps) {
       code: 'TOTAL REPOS',
       label: '总项目数',
       value: total,
-      footnote: total === 0 ? '等待首次同步' : `${idea} 个立项 · ${paused} 个搁置`,
+      footnote:
+        total === 0
+          ? '等待首次同步'
+          : groupedCount > 0
+            ? `${idea} 个立项 · ${paused} 个搁置 · 共 ${totalRepos} 个仓库`
+            : `${idea} 个立项 · ${paused} 个搁置`,
       icon: Layers,
       tone: 'neutral',
     },
     {
       code: 'ACTIVE',
       label: '进行中',
-      value: activeProjects.length,
+      value: activeGroups.length,
       footnote:
-        activeProjects.length === 0
+        activeGroups.length === 0
           ? '当前没有进行中的项目'
           : `${manualActive} 个手动 · ${autoActive} 个自动`,
       icon: CirclePlay,
@@ -103,9 +110,9 @@ export function OverviewStats({ projects, syncedAt, now }: OverviewStatsProps) {
     {
       code: 'DONE',
       label: '已完结',
-      value: doneProjects.length,
+      value: doneGroups.length,
       footnote:
-        doneProjects.length === 0 ? '尚无完结项目' : `其中 ${archivedDone} 个已在 Gitea 归档`,
+        doneGroups.length === 0 ? '尚无完结项目' : `其中 ${archivedDone} 个已在平台归档`,
       icon: CircleCheck,
       tone: 'done',
     },

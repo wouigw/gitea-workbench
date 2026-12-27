@@ -48,7 +48,7 @@ export function setManualStatus(
 
   const filePath = getManualStatusFilePath();
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  const tempPath = `${filePath}.${process.pid}.tmp`;
+  const tempPath = `${filePath}.${process.pid}.${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}.tmp`;
   fs.writeFileSync(tempPath, `${JSON.stringify(current, null, 2)}\n`, 'utf8');
   fs.renameSync(tempPath, filePath);
   return current;

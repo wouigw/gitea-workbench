@@ -4,9 +4,11 @@ import { ChevronRight, Clock3, ExternalLink } from 'lucide-react';
 import type { KeyboardEvent } from 'react';
 import { LanguageLabel, ModeBadge } from '@/components/badges';
 import { ProjectDisplayName } from '@/components/project-name';
+import { PlatformBadges, RepoRelationBadge } from '@/components/repo-group-badges';
 import { StatusPill, StatusDot } from '@/components/status-pill';
 import { cn } from '@/lib/cn';
 import { formatDateTime, formatRelativeTime } from '@/lib/format';
+import type { RepoGroup } from '@/lib/project-groups';
 import { STATUS_META, STATUS_ORDER } from '@/lib/status';
 import type { Project, ProjectStatus, TodoInfo } from '@/lib/types';
 
@@ -44,8 +46,8 @@ function ExternalLinkButton({ project }: { project: Project }) {
       href={project.htmlUrl}
       target="_blank"
       rel="noopener noreferrer"
-      aria-label={`在 Gitea 中打开 ${project.fullName}`}
-      title="在 Gitea 中打开仓库"
+      aria-label={`在 ${project.instanceLabel} 中打开 ${project.fullName}`}
+      title={`在 ${project.instanceLabel} 中打开仓库`}
       onClick={(event) => event.stopPropagation()}
       onKeyDown={(event) => event.stopPropagation()}
       className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-faint transition-colors hover:bg-surface-3 hover:text-text"
@@ -56,19 +58,21 @@ function ExternalLinkButton({ project }: { project: Project }) {
 }
 
 function ListRow({
-  project,
+  group,
   now,
   onSelect,
 }: {
-  project: Project;
+  group: RepoGroup;
   now: number;
-  onSelect: (project: Project) => void;
+  onSelect: (group: RepoGroup) => void;
 }) {
+  const project = group.primary;
+
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (event.target !== event.currentTarget) return;
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
-      onSelect(project);
+      onSelect(group);
     }
   }
 
@@ -80,8 +84,8 @@ function ListRow({
     <div
       role="button"
       tabIndex={0}
-      aria-label={`查看 ${project.fullName} 详情`}
-      onClick={() => onSelect(project)}
+      aria-label={`查看 ${group.name} 详情${group.members.length > 1 ? `（${group.members.length} 个平台）` : ''}`}
+      onClick={() => onSelect(group)}
       onKeyDown={handleKeyDown}
       className="group relative cursor-pointer border-b border-border/70 transition-colors last:border-b-0 hover:bg-surface-2/65"
     >
@@ -92,16 +96,12 @@ function ListRow({
             <div className="flex flex-wrap items-center gap-1.5">
               <StatusPill status={project.status} />
               <ModeBadge manual={project.manual} />
-              <span
-                title={`来自实例：${project.instanceLabel}`}
-                className="rounded-md border border-border bg-surface-2 px-1.5 py-0.5 text-[10px] font-medium leading-none text-muted"
-              >
-                {project.instanceLabel}
-              </span>
+              <RepoRelationBadge group={group} />
             </div>
             <div className="mt-2.5">
               <ProjectDisplayName project={project} titleClassName="text-[14px] leading-5" />
             </div>
+            <PlatformBadges group={group} className="mt-2 justify-start" />
           </div>
           <ExternalLinkButton project={project} />
         </div>
@@ -109,6 +109,14 @@ function ListRow({
         <p className="mt-2 line-clamp-2 text-[12.5px] leading-[1.65] text-muted" title={project.summary}>
           {project.summary}
         </p>
+        {group.differences.length > 0 && (
+          <p
+            className="mt-1 line-clamp-1 text-[10.5px] leading-4 text-warning"
+            title={`各平台差异：${group.differences.join('；')}`}
+          >
+            差异：{group.differences.join('、')}
+          </p>
+        )}
 
         <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <div className="flex min-w-0 items-center gap-2.5">
@@ -133,19 +141,23 @@ function ListRow({
         </div>
 
         <div className="min-w-0">
-          <div className="flex min-w-0 items-start gap-1.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             <ProjectDisplayName project={project} titleClassName="text-[13.5px] leading-5" />
             <ModeBadge manual={project.manual} className="mt-0.5" />
-            <span
-              title={`来自实例：${project.instanceLabel}`}
-              className="mt-0.5 shrink-0 rounded-md border border-border bg-surface-2 px-1.5 py-0.5 text-[10px] font-medium leading-none text-muted"
-            >
-              {project.instanceLabel}
-            </span>
+            <RepoRelationBadge group={group} className="mt-0.5" />
+            <PlatformBadges group={group} className="mt-0.5 justify-start" />
           </div>
           <p className="mt-1 line-clamp-1 text-[12px] leading-5 text-muted" title={project.summary}>
             {project.summary}
           </p>
+          {group.differences.length > 0 && (
+            <p
+              className="mt-0.5 line-clamp-1 text-[10.5px] leading-4 text-warning"
+              title={`各平台差异：${group.differences.join('；')}`}
+            >
+              差异：{group.differences.join('、')}
+            </p>
+          )}
         </div>
 
         <div>
@@ -182,17 +194,17 @@ function ListRow({
 }
 
 interface ListViewProps {
-  projects: Project[];
+  groups: RepoGroup[];
   now: number;
   statusFilter: ListStatusFilter;
   onStatusFilterChange: (value: ListStatusFilter) => void;
   statusCounts: Record<ProjectStatus, number>;
   hiddenStatuses: ReadonlySet<ProjectStatus>;
-  onSelect: (project: Project) => void;
+  onSelect: (group: RepoGroup) => void;
 }
 
 export function ListView({
-  projects,
+  groups,
   now,
   statusFilter,
   onStatusFilterChange,
@@ -264,13 +276,13 @@ export function ListView({
         <span className="eyebrow text-right">操作</span>
       </div>
 
-      {projects.length === 0 ? (
+      {groups.length === 0 ? (
         <div className="px-5 py-12 text-center text-[12.5px] text-faint">
           当前筛选状态下没有项目
         </div>
       ) : (
-        projects.map((project) => (
-          <ListRow key={project.fullName} project={project} now={now} onSelect={onSelect} />
+        groups.map((group) => (
+          <ListRow key={group.key} group={group} now={now} onSelect={onSelect} />
         ))
       )}
     </div>

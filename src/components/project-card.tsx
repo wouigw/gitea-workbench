@@ -5,32 +5,47 @@ import { Clock3, ExternalLink } from 'lucide-react';
 import type { KeyboardEvent, MouseEvent } from 'react';
 import { LanguageLabel, ModeBadge } from '@/components/badges';
 import { ProjectDisplayName } from '@/components/project-name';
+import { PlatformBadges, RepoRelationBadge } from '@/components/repo-group-badges';
 import { TodoProgress } from '@/components/todo-progress';
 import { cn } from '@/lib/cn';
 import { formatDateTime, formatRelativeTime } from '@/lib/format';
-import type { Project } from '@/lib/types';
+import type { RepoGroup } from '@/lib/project-groups';
 
 interface CardBodyProps {
-  project: Project;
+  group: RepoGroup;
   now: number;
   overlay?: boolean;
 }
 
-function CardBody({ project, now, overlay = false }: CardBodyProps) {
+function CardBody({ group, now, overlay = false }: CardBodyProps) {
+  const project = group.primary;
+
   return (
     <>
       <div className="flex items-start justify-between gap-2">
         <ProjectDisplayName project={project} titleClassName="pt-0.5 text-[14px] leading-5" />
-        <div className="flex shrink-0 flex-wrap justify-end gap-1">
-          <span
-            title={`来自实例：${project.instanceLabel}`}
-            className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-border bg-surface-2 px-1.5 py-0.5 text-[10px] font-medium leading-none text-muted"
-          >
-            {project.instanceLabel}
-          </span>
-          <ModeBadge manual={project.manual} />
+        <div className="flex shrink-0 flex-col items-end gap-1">
+          <div className="flex flex-wrap justify-end gap-1">
+            <ModeBadge manual={project.manual} />
+          </div>
+          <PlatformBadges group={group} />
         </div>
       </div>
+
+      {group.members.length > 1 && (
+        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          <RepoRelationBadge group={group} />
+        </div>
+      )}
+
+      {group.differences.length > 0 && (
+        <p
+          className="mt-1.5 line-clamp-1 text-[10.5px] leading-4 text-warning"
+          title={`各平台差异：${group.differences.join('；')}`}
+        >
+          差异：{group.differences.join('、')}
+        </p>
+      )}
 
       <p
         className="mt-2.5 line-clamp-2 text-[12.5px] leading-[1.65] text-muted"
@@ -63,8 +78,8 @@ function CardBody({ project, now, overlay = false }: CardBodyProps) {
           target="_blank"
           rel="noopener noreferrer"
           tabIndex={overlay ? -1 : undefined}
-          aria-label={`在 Gitea 中打开 ${project.fullName}`}
-          title="在 Gitea 中打开仓库"
+          aria-label={`在 ${project.instanceLabel} 中打开 ${project.fullName}`}
+          title={`在 ${project.instanceLabel} 中打开仓库`}
           onClick={(event) => event.stopPropagation()}
           onMouseDown={(event) => event.stopPropagation()}
           onTouchStart={(event) => event.stopPropagation()}
@@ -79,30 +94,30 @@ function CardBody({ project, now, overlay = false }: CardBodyProps) {
 }
 
 /** 拖拽浮层使用的静态卡片 */
-export function ProjectCardOverlay({ project, now }: { project: Project; now: number }) {
+export function ProjectCardOverlay({ group, now }: { group: RepoGroup; now: number }) {
   return (
     <div className="pointer-events-none rounded-xl border border-accent/35 bg-surface-2 p-3.5 shadow-overlay">
-      <CardBody project={project} now={now} overlay />
+      <CardBody group={group} now={now} overlay />
     </div>
   );
 }
 
 interface DraggableProjectCardProps {
-  project: Project;
+  group: RepoGroup;
   now: number;
   disabled?: boolean;
-  onOpen: (project: Project) => void;
+  onOpen: (group: RepoGroup) => void;
 }
 
 export function DraggableProjectCard({
-  project,
+  group,
   now,
   disabled = false,
   onOpen,
 }: DraggableProjectCardProps) {
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
-    id: `repo:${project.fullName}`,
-    data: { type: 'repo', project },
+    id: `group:${group.key}`,
+    data: { type: 'group', group },
     disabled,
   });
 
@@ -110,15 +125,17 @@ export function DraggableProjectCard({
     // 避免拖拽结束后浏览器补发的 click 误触详情抽屉
     if (isDragging) return;
     event.stopPropagation();
-    onOpen(project);
+    onOpen(group);
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLElement>) {
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
-      onOpen(project);
+      onOpen(group);
     }
   }
+
+  const platformCount = group.members.length;
 
   return (
     <article
@@ -127,20 +144,18 @@ export function DraggableProjectCard({
       {...listeners}
       role="button"
       tabIndex={0}
-      aria-label={`查看 ${project.fullName} 详情${disabled ? '' : '，可拖拽调整状态'}`}
+      aria-label={`查看 ${group.name} 详情${platformCount > 1 ? `（${platformCount} 个平台）` : ''}${disabled ? '' : '，可拖拽调整状态'}`}
       onClick={handleClick}
       onKeyDown={handleKeyDown}
       className={cn(
         'group relative select-none rounded-xl border border-border bg-surface-2 p-3.5 shadow-card transition-[border-color,box-shadow,opacity,transform] duration-200',
-        disabled
-          ? 'cursor-pointer'
-          : 'cursor-grab active:cursor-grabbing',
+        disabled ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing',
         isDragging
           ? 'opacity-30'
           : 'hover:-translate-y-0.5 hover:border-border-strong hover:shadow-[0_16px_36px_-22px_rgb(0_0_0/0.55)]',
       )}
     >
-      <CardBody project={project} now={now} />
+      <CardBody group={group} now={now} />
     </article>
   );
 }

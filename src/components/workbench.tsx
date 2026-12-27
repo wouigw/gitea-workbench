@@ -29,6 +29,7 @@ import {
   updateProjectStatus,
 } from '@/lib/client-api';
 import { cn } from '@/lib/cn';
+import { groupProjects, type RepoGroup } from '@/lib/project-groups';
 import { computeProjectsSignature } from '@/lib/project-signature';
 import { STATUS_META, applyStatusChange, isProjectStatus } from '@/lib/status';
 import type {
@@ -315,7 +316,7 @@ export function Workbench() {
 
   const [query, setQuery] = useState('');
   const [view, setView] = useState<ViewMode>('board');
-  const [selectedFullName, setSelectedFullName] = useState<string | null>(null);
+  const [selectedGroupKey, setSelectedGroupKey] = useState<string | null>(null);
 
   // 隐藏与恢复共用同一份状态，并持久化，保证刷新与视图切换后一致
   const [hiddenStatuses, setHiddenStatuses] = useState<ProjectStatus[]>(() => readHiddenStatuses());
@@ -421,12 +422,12 @@ export function Workbench() {
     setToasts((previous) => previous.filter((toast) => toast.id !== id));
   }, []);
 
-  const handleOpenDrawer = useCallback((project: Project) => {
-    setSelectedFullName(project.fullName);
+  const handleOpenDrawer = useCallback((group: RepoGroup) => {
+    setSelectedGroupKey(group.key);
   }, []);
 
   const handleCloseDrawer = useCallback(() => {
-    setSelectedFullName(null);
+    setSelectedGroupKey(null);
   }, []);
 
   const loadInitial = useCallback(async (isCancelled?: () => boolean) => {
@@ -487,18 +488,25 @@ export function Workbench() {
     };
   }, [loadInitial]);
 
+  // 同名仓库跨平台合并：主平台按设置中实例顺序取第一个
+  const instanceOrder = useMemo(
+    () => settingsPayload?.instances.map((instance) => instance.id) ?? [],
+    [settingsPayload],
+  );
+  const groups = useMemo(() => groupProjects(projects, instanceOrder), [projects, instanceOrder]);
+
   // 仓库在同步后消失时，关闭对应的详情抽屉
   useEffect(() => {
-    if (selectedFullName && !projects.some((project) => project.fullName === selectedFullName)) {
-      setSelectedFullName(null);
+    if (selectedGroupKey && !groups.some((group) => group.key === selectedGroupKey)) {
+      setSelectedGroupKey(null);
     }
-  }, [projects, selectedFullName]);
+  }, [groups, selectedGroupKey]);
 
   // 按 "/" 快速聚焦搜索框
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return;
-      if (selectedFullName) return;
+      if (selectedGroupKey) return;
       const target = event.target as HTMLElement | null;
       if (
         target &&
@@ -517,7 +525,7 @@ export function Workbench() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedFullName]);
+  }, [selectedGroupKey]);
 
   async function handleSync() {
     if (syncingRef.current) return;
@@ -699,88 +707,109 @@ export function Workbench() {
     setPendingList(Array.from(pendingRef.current));
   }
 
-  async function handleStatusChange(project: Project, target: ProjectStatus | null) {
+  async function handleStatusChange(group: RepoGroup, target: ProjectStatus | null) {
     if (syncingRef.current) {
       pushToast('info', '正在同步数据，请稍候再调整状态。');
       return;
     }
-    if (pendingRef.current.has(project.fullName)) return;
+    if (pendingRef.current.has(group.key)) return;
 
-    const current = projects.find((item) => item.fullName === project.fullName);
-    if (!current) return;
+    const key = group.key;
+    const members = projects.filter((item) => item.name.trim().toLowerCase() === key);
+    if (members.length === 0) return;
 
     // 无实际变化时不发请求（自动状态 -> 手动锁定为同一状态是允许的）
-    if (target === null ? !current.manual : current.manual && current.status === target) return;
+    if (target === null) {
+      if (!members.some((member) => member.manual)) return;
+    } else if (members.every((member) => member.manual && member.status === target)) {
+      return;
+    }
 
-    const optimistic = applyStatusChange(current, target);
+    const originals = new Map<string, Project>();
+    const optimistics = new Map<string, Project>();
+    for (const member of members) {
+      const id = `${member.instanceId}:${member.fullName}`;
+      originals.set(id, member);
+      optimistics.set(id, applyStatusChange(member, target));
+    }
 
-    markPending(current.fullName, true);
+    markPending(key, true);
     setProjects((previous) =>
-      previous.map((item) => (item.fullName === current.fullName ? optimistic : item)),
+      previous.map((item) => optimistics.get(`${item.instanceId}:${item.fullName}`) ?? item),
     );
 
     try {
-      const { project: saved } = await updateProjectStatus(current, target);
+      // 同名仓库整组一起更新：逐个写入本地手动标记，避免并发写同一状态文件
+      const results = [];
+      for (const member of members) {
+        results.push(await updateProjectStatus(member, target));
+      }
+      const savedById = new Map<string, Project>();
+      for (const { project: saved } of results) {
+        savedById.set(`${saved.instanceId}:${saved.fullName}`, saved);
+      }
       setProjects((previous) =>
-        previous.map((item) => (item.fullName === current.fullName ? saved : item)),
+        previous.map((item) => savedById.get(`${item.instanceId}:${item.fullName}`) ?? item),
       );
+      const platformNote = members.length > 1 ? `（已同步 ${members.length} 个平台）` : '';
       pushToast(
         'success',
         target === null
-          ? `「${saved.name}」已恢复自动识别，当前状态：${STATUS_META[saved.status].label}。`
-          : `「${saved.name}」已标记为「${STATUS_META[target].label}」，仅保存在工作台服务器。`,
+          ? `「${group.name}」已恢复自动识别${platformNote}。`
+          : `「${group.name}」已标记为「${STATUS_META[target].label}」${platformNote}，仅保存在工作台服务器。`,
       );
     } catch (caught) {
       setProjects((previous) =>
-        previous.map((item) => (item.fullName === current.fullName ? current : item)),
+        previous.map((item) => originals.get(`${item.instanceId}:${item.fullName}`) ?? item),
       );
       pushToast('error', `保存标记失败，已回滚：${describeError(caught)}`);
     } finally {
-      markPending(current.fullName, false);
+      markPending(key, false);
     }
   }
 
   // 先按隐藏状态与搜索关键词过滤；列表模式再按所选状态过滤
-  const baseFiltered = useMemo(() => {
+  const baseFilteredGroups = useMemo(() => {
     const keyword = query.trim().toLowerCase();
 
-    return projects.filter((project) => {
-      if (hiddenSet.has(project.status)) return false;
+    return groups.filter((group) => {
+      if (hiddenSet.has(group.primary.status)) return false;
 
       if (!keyword) return true;
-      const haystack = [
-        project.displayName,
-        project.name,
-        project.fullName,
-        project.description,
-        ...project.topics,
-      ]
-        .filter(Boolean)
-        .join(' ')
-        .toLowerCase();
-      return haystack.includes(keyword);
+      return group.members.some((project) => {
+        const haystack = [
+          project.displayName,
+          project.name,
+          project.fullName,
+          project.description,
+          ...project.topics,
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        return haystack.includes(keyword);
+      });
     });
-  }, [projects, hiddenSet, query]);
+  }, [groups, hiddenSet, query]);
 
   const statusCounts = useMemo<Record<ProjectStatus, number>>(
     () => ({
-      idea: baseFiltered.filter((project) => project.status === 'idea').length,
-      active: baseFiltered.filter((project) => project.status === 'active').length,
-      paused: baseFiltered.filter((project) => project.status === 'paused').length,
-      done: baseFiltered.filter((project) => project.status === 'done').length,
+      idea: baseFilteredGroups.filter((group) => group.primary.status === 'idea').length,
+      active: baseFilteredGroups.filter((group) => group.primary.status === 'active').length,
+      paused: baseFilteredGroups.filter((group) => group.primary.status === 'paused').length,
+      done: baseFilteredGroups.filter((group) => group.primary.status === 'done').length,
     }),
-    [baseFiltered],
+    [baseFilteredGroups],
   );
 
-  const filteredProjects = useMemo(() => {
+  const filteredGroups = useMemo(() => {
     if (view === 'list' && listStatusFilter !== 'all') {
-      return baseFiltered.filter((project) => project.status === listStatusFilter);
+      return baseFilteredGroups.filter((group) => group.primary.status === listStatusFilter);
     }
-    return baseFiltered;
-  }, [baseFiltered, view, listStatusFilter]);
+    return baseFilteredGroups;
+  }, [baseFilteredGroups, view, listStatusFilter]);
 
-  const selectedProject =
-    projects.find((project) => project.fullName === selectedFullName) ?? null;
+  const selectedGroup = groups.find((group) => group.key === selectedGroupKey) ?? null;
 
   const showError = !initialLoading && error !== null && projects.length === 0;
 
@@ -825,7 +854,7 @@ export function Workbench() {
           <ErrorState error={error} onRetry={() => void loadInitial()} />
         ) : (
           <main className="mx-auto w-full max-w-[1600px] flex-1 px-4 pb-14 pt-7 sm:px-6 sm:pt-9 lg:px-8">
-            <OverviewStats projects={projects} syncedAt={syncedAt} now={now} />
+            <OverviewStats groups={groups} syncedAt={syncedAt} now={now} />
 
             <div className="mt-7">
               <Toolbar
@@ -837,8 +866,8 @@ export function Workbench() {
                 statusCounts={statusCounts}
                 view={view}
                 onViewChange={setView}
-                totalCount={projects.length}
-                filteredCount={filteredProjects.length}
+                totalCount={groups.length}
+                filteredCount={filteredGroups.length}
               />
             </div>
 
@@ -849,23 +878,23 @@ export function Workbench() {
                 ) : (
                   <EmptyRepos onSync={() => void handleSync()} syncing={syncing} />
                 )
-              ) : query.trim() && baseFiltered.length === 0 ? (
+              ) : query.trim() && baseFilteredGroups.length === 0 ? (
                 <NoMatches onReset={resetFilters} />
               ) : view === 'board' ? (
                 <KanbanBoard
-                  projects={filteredProjects}
+                  groups={filteredGroups}
                   now={now}
                   globalDisabled={syncing}
                   pending={pending}
                   hiddenStatuses={hiddenSet}
                   onSelect={handleOpenDrawer}
-                  onStatusChange={(project, status) => void handleStatusChange(project, status)}
+                  onStatusChange={(group, status) => void handleStatusChange(group, status)}
                   onHideStatus={toggleStatusHidden}
                   onShowAllStatuses={showAllStatuses}
                 />
               ) : (
                 <ListView
-                  projects={filteredProjects}
+                  groups={filteredGroups}
                   now={now}
                   statusFilter={listStatusFilter}
                   onStatusFilterChange={setListStatusFilter}
@@ -884,14 +913,14 @@ export function Workbench() {
         )}
       </div>
 
-      {selectedProject && (
+      {selectedGroup && (
         <ProjectDrawer
-          key={selectedProject.fullName}
-          project={selectedProject}
-          pending={pending.has(selectedProject.fullName)}
+          key={selectedGroup.key}
+          group={selectedGroup}
+          pending={pending.has(selectedGroup.key)}
           now={now}
           onClose={handleCloseDrawer}
-          onStatusChange={(project, status) => void handleStatusChange(project, status)}
+          onStatusChange={(group, status) => void handleStatusChange(group, status)}
         />
       )}
 

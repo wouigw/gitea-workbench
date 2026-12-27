@@ -20,22 +20,23 @@ import { createPortal } from 'react-dom';
 import { DraggableProjectCard, ProjectCardOverlay } from '@/components/project-card';
 import { StatusDot } from '@/components/status-pill';
 import { cn } from '@/lib/cn';
+import type { RepoGroup } from '@/lib/project-groups';
 import { STATUS_META, STATUS_ORDER } from '@/lib/status';
-import type { Project, ProjectStatus } from '@/lib/types';
+import type { ProjectStatus } from '@/lib/types';
 
 interface KanbanColumnProps {
   status: ProjectStatus;
-  projects: Project[];
+  groups: RepoGroup[];
   now: number;
   globalDisabled: boolean;
   pending: ReadonlySet<string>;
-  onOpen: (project: Project) => void;
+  onOpen: (group: RepoGroup) => void;
   onHide: (status: ProjectStatus) => void;
 }
 
 function KanbanColumn({
   status,
-  projects,
+  groups,
   now,
   globalDisabled,
   pending,
@@ -51,7 +52,7 @@ function KanbanColumn({
   return (
     <section
       ref={setNodeRef}
-      aria-label={`${meta.label}列，${projects.length} 个项目`}
+      aria-label={`${meta.label}列，${groups.length} 个项目`}
       className={cn(
         'flex min-h-[300px] snap-start flex-col rounded-2xl border p-2.5 transition-[border-color,background-color,box-shadow] duration-150 sm:min-h-[440px]',
         isOver
@@ -71,7 +72,7 @@ function KanbanColumn({
         </div>
         <div className="flex shrink-0 items-center gap-1">
           <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-md bg-surface-3 px-1.5 font-mono text-[10.5px] tabular-nums text-muted">
-            {projects.length}
+            {groups.length}
           </span>
           <button
             type="button"
@@ -86,17 +87,17 @@ function KanbanColumn({
       </header>
 
       <div className="flex flex-1 flex-col gap-2.5">
-        {projects.map((project) => (
+        {groups.map((group) => (
           <DraggableProjectCard
-            key={project.fullName}
-            project={project}
+            key={group.key}
+            group={group}
             now={now}
-            disabled={globalDisabled || pending.has(project.fullName)}
+            disabled={globalDisabled || pending.has(group.key)}
             onOpen={onOpen}
           />
         ))}
 
-        {projects.length === 0 && (
+        {groups.length === 0 && (
           <div
             className={cn(
               'flex flex-1 flex-col items-center justify-center gap-2 rounded-xl border border-dashed px-3 py-10 text-center transition-colors',
@@ -115,7 +116,7 @@ function KanbanColumn({
           </div>
         )}
 
-        {projects.length > 0 && isOver && (
+        {groups.length > 0 && isOver && (
           <div className="flex h-11 items-center justify-center rounded-xl border border-dashed border-accent/55 bg-accent/[0.04] text-[11.5px] font-medium text-accent">
             松开以移至「{meta.label}」
           </div>
@@ -140,20 +141,20 @@ const BOARD_MIN_WIDTH: Record<number, string> = {
 };
 
 interface KanbanBoardProps {
-  projects: Project[];
+  groups: RepoGroup[];
   now: number;
   /** 同步进行中时禁止拖拽 */
   globalDisabled: boolean;
   pending: ReadonlySet<string>;
   hiddenStatuses: ReadonlySet<ProjectStatus>;
-  onSelect: (project: Project) => void;
-  onStatusChange: (project: Project, status: ProjectStatus) => void;
+  onSelect: (group: RepoGroup) => void;
+  onStatusChange: (group: RepoGroup, status: ProjectStatus) => void;
   onHideStatus: (status: ProjectStatus) => void;
   onShowAllStatuses: () => void;
 }
 
 export function KanbanBoard({
-  projects,
+  groups,
   now,
   globalDisabled,
   pending,
@@ -163,7 +164,7 @@ export function KanbanBoard({
   onHideStatus,
   onShowAllStatuses,
 }: KanbanBoardProps) {
-  const [activeProject, setActiveProject] = useState<Project | null>(null);
+  const [activeGroup, setActiveGroup] = useState<RepoGroup | null>(null);
   const [dragWidth, setDragWidth] = useState(320);
   const [mounted, setMounted] = useState(false);
   const lastDragEndRef = useRef(0);
@@ -189,47 +190,47 @@ export function KanbanBoard({
   );
 
   const grouped = useMemo(() => {
-    const result: Record<ProjectStatus, Project[]> = {
+    const result: Record<ProjectStatus, RepoGroup[]> = {
       idea: [],
       active: [],
       paused: [],
       done: [],
     };
-    for (const project of projects) result[project.status].push(project);
+    for (const group of groups) result[group.primary.status].push(group);
     return result;
-  }, [projects]);
+  }, [groups]);
 
   const handleOpen = useCallback(
-    (project: Project) => {
+    (group: RepoGroup) => {
       // 拖拽结束后的短暂窗口内忽略 click，避免误开抽屉
       if (Date.now() - lastDragEndRef.current < 300) return;
-      onSelect(project);
+      onSelect(group);
     },
     [onSelect],
   );
 
   function handleDragStart(event: DragStartEvent) {
-    const project = event.active.data.current?.project as Project | undefined;
-    if (!project) return;
+    const group = event.active.data.current?.group as RepoGroup | undefined;
+    if (!group) return;
     lastDragEndRef.current = 0;
-    setActiveProject(project);
+    setActiveGroup(group);
     const width = event.active.rect.current.initial?.width;
     setDragWidth(typeof width === 'number' && width > 0 ? width : 320);
   }
 
   function finishDrag() {
     lastDragEndRef.current = Date.now();
-    setActiveProject(null);
+    setActiveGroup(null);
   }
 
   function handleDragEnd(event: DragEndEvent) {
-    const project = event.active.data.current?.project as Project | undefined;
+    const group = event.active.data.current?.group as RepoGroup | undefined;
     const target = event.over?.data.current?.status as ProjectStatus | undefined;
     finishDrag();
 
-    if (!project || !target || target === project.status) return;
-    if (globalDisabled || pending.has(project.fullName)) return;
-    onStatusChange(project, target);
+    if (!group || !target || target === group.primary.status) return;
+    if (globalDisabled || pending.has(group.key)) return;
+    onStatusChange(group, target);
   }
 
   return (
@@ -278,7 +279,7 @@ export function KanbanBoard({
                 <KanbanColumn
                   key={status}
                   status={status}
-                  projects={grouped[status]}
+                  groups={grouped[status]}
                   now={now}
                   globalDisabled={globalDisabled}
                   pending={pending}
@@ -300,9 +301,9 @@ export function KanbanBoard({
               easing: 'cubic-bezier(0.2, 0, 0, 1)',
             }}
           >
-            {activeProject ? (
+            {activeGroup ? (
               <div style={{ width: dragWidth }} className="rotate-[1.4deg]">
-                <ProjectCardOverlay project={activeProject} now={now} />
+                <ProjectCardOverlay group={activeGroup} now={now} />
               </div>
             ) : null}
           </DragOverlay>,

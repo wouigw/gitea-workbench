@@ -26,9 +26,11 @@ import {
 } from 'react';
 import { ModeBadge } from '@/components/badges';
 import { MarkdownView } from '@/components/markdown-view';
-import { STATUS_STYLES } from '@/components/status-pill';
+import { RepoRelationBadge } from '@/components/repo-group-badges';
+import { STATUS_STYLES, StatusDot } from '@/components/status-pill';
 import { cn } from '@/lib/cn';
 import { formatDateKey, formatDateTime, formatRelativeTime } from '@/lib/format';
+import { memberKey, type RepoGroup } from '@/lib/project-groups';
 import {
   buildCommitUrl,
   buildRepoCommitsUrl,
@@ -42,7 +44,7 @@ import {
   isProjectStatus,
   isStatusTopic,
 } from '@/lib/status';
-import type { Project, ProjectStatus } from '@/lib/types';
+import type { ProjectStatus } from '@/lib/types';
 
 const AUTO_SELECT_VALUE = '__auto__';
 const CLONE_PROTOCOL_KEY = 'gitea-workbench-clone-protocol';
@@ -89,11 +91,11 @@ const DRAWER_TABS: Array<{ id: DrawerTab; label: string }> = [
 ];
 
 interface ProjectDrawerProps {
-  project: Project;
+  group: RepoGroup;
   pending: boolean;
   now: number;
   onClose: () => void;
-  onStatusChange: (project: Project, target: ProjectStatus | null) => void;
+  onStatusChange: (group: RepoGroup, target: ProjectStatus | null) => void;
 }
 
 function SectionHeading({
@@ -156,7 +158,7 @@ function EmptyBlock({
 }
 
 export function ProjectDrawer({
-  project,
+  group,
   pending,
   now,
   onClose,
@@ -170,9 +172,14 @@ export function ProjectDrawer({
   });
   const [activeTab, setActiveTab] = useState<DrawerTab>('overview');
   const [cloneProtocol, setCloneProtocol] = useState<CloneProtocol>('http');
+  const [selectedMemberKey, setSelectedMemberKey] = useState(() => memberKey(group.primary));
   const [copied, setCopied] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
+
+  const project =
+    group.members.find((member) => memberKey(member) === selectedMemberKey) ?? group.primary;
+  const statusProject = group.primary;
 
   useEffect(() => {
     setCloneProtocol(readCloneProtocol());
@@ -263,7 +270,13 @@ export function ProjectDrawer({
 
   function handleSelectChange(event: ChangeEvent<HTMLSelectElement>) {
     const value = event.target.value;
-    if (isProjectStatus(value)) onStatusChange(project, value);
+    if (isProjectStatus(value)) onStatusChange(group, value);
+  }
+
+  function handleMemberSelect(nextKey: string) {
+    setSelectedMemberKey(nextKey);
+    setCopied(false);
+    setCopyFailed(false);
   }
 
   function handleTabKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>, tab: DrawerTab) {
@@ -327,6 +340,44 @@ export function ProjectDrawer({
             </button>
           </div>
 
+          {group.members.length > 1 && (
+            <div className="mt-3 flex flex-wrap items-center gap-1.5">
+              <span className="eyebrow mr-1">Platform</span>
+              {group.members.map((member) => {
+                const active = memberKey(member) === memberKey(project);
+                return (
+                  <button
+                    key={memberKey(member)}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => handleMemberSelect(memberKey(member))}
+                    title={`切换到 ${member.instanceLabel}（${STATUS_META[member.status].label}）`}
+                    className={cn(
+                      'inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-[11.5px] font-medium transition-colors',
+                      active
+                        ? 'border-accent/40 bg-accent/12 text-accent'
+                        : 'border-border bg-surface text-muted hover:border-border-strong hover:text-text',
+                    )}
+                  >
+                    <StatusDot status={member.status} className="h-1.5 w-1.5" />
+                    {member.instanceLabel}
+                  </button>
+                );
+              })}
+              <RepoRelationBadge group={group} />
+            </div>
+          )}
+
+          {group.members.length > 1 && group.differences.length > 0 && (
+            <p
+              className="mt-2 flex flex-wrap items-start gap-x-1.5 text-[11.5px] leading-5 text-warning"
+              title={`各平台差异：${group.differences.join('；')}`}
+            >
+              <span className="shrink-0 font-medium">差异：</span>
+              <span>{group.differences.join('；')}</span>
+            </p>
+          )}
+
           <div className="mt-3 flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0">
               <h2
@@ -380,21 +431,21 @@ export function ProjectDrawer({
                 <span
                   className={cn(
                     'pointer-events-none absolute left-2.5 h-2 w-2 rounded-full',
-                    STATUS_STYLES[project.status].dot,
+                    STATUS_STYLES[statusProject.status].dot,
                   )}
                   aria-hidden
                 />
                 <select
                   id="drawer-status-select"
-                  value={project.manual ? project.status : AUTO_SELECT_VALUE}
+                  value={statusProject.manual ? statusProject.status : AUTO_SELECT_VALUE}
                   onChange={handleSelectChange}
                   disabled={pending}
                   aria-label="切换项目状态"
                   className="h-9 appearance-none rounded-lg border border-border bg-surface-2 pl-7 pr-8 text-[12.5px] font-medium text-text transition-colors hover:border-border-strong focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/15 focus-visible:outline-none disabled:cursor-wait disabled:opacity-60"
                 >
-                  {!project.manual && (
+                  {!statusProject.manual && (
                     <option value={AUTO_SELECT_VALUE}>
-                      自动识别 · {STATUS_META[project.status].label}
+                      自动识别 · {STATUS_META[statusProject.status].label}
                     </option>
                   )}
                   {STATUS_ORDER.map((status) => (
@@ -410,9 +461,9 @@ export function ProjectDrawer({
                 />
               </div>
 
-              <ModeBadge manual={project.manual} />
+              <ModeBadge manual={statusProject.manual} />
 
-              {project.archived && (
+              {statusProject.archived && (
                 <span className="rounded-md border border-border bg-surface-2 px-1.5 py-0.5 text-[10px] font-medium leading-none text-faint">
                   已归档
                 </span>
@@ -426,10 +477,10 @@ export function ProjectDrawer({
                 )}
               </div>
 
-              {project.manual && (
+              {statusProject.manual && (
                 <button
                   type="button"
-                  onClick={() => onStatusChange(project, null)}
+                  onClick={() => onStatusChange(group, null)}
                   disabled={pending}
                   title="清除该仓库在工作台服务器的手动标记，交还给自动规则判断"
                   className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-border bg-surface-2 px-3 text-[12px] font-medium text-muted transition-colors hover:border-accent/40 hover:text-text disabled:cursor-wait disabled:opacity-55"
