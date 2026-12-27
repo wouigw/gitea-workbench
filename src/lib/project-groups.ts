@@ -1,5 +1,4 @@
 import type { Project } from './types';
-import { isStatusTopic } from './status';
 
 /** 同名仓库的关系判定 */
 export type RepoRelation = 'same' | 'same-with-differences' | 'different' | 'unknown';
@@ -105,30 +104,6 @@ function collectDifferences(members: Project[]): string[] {
   // Todo
   if (new Set(members.map(todoSignature)).size > 1) {
     differences.push('Todo 有差异');
-  }
-
-  // Topics（忽略历史遗留且前端隐藏的 status-* 标签，大小写不敏感）
-  const visibleTopicsSignature = (project: Project) =>
-    project.topics
-      .map((topic) => topic.trim().toLowerCase())
-      .filter((topic) => topic && !isStatusTopic(topic))
-      .sort()
-      .join('|');
-  if (new Set(members.map(visibleTopicsSignature)).size > 1) {
-    differences.push('Topics 有差异');
-  }
-
-  // 描述
-  if (new Set(members.map((member) => member.description.trim())).size > 1) {
-    differences.push('描述有差异');
-  }
-
-  // 归档 / 语言
-  if (new Set(members.map((member) => member.archived)).size > 1) {
-    differences.push('归档状态不同');
-  }
-  if (new Set(members.map((member) => member.language ?? '')).size > 1) {
-    differences.push('语言标注不同');
   }
 
   return differences;

@@ -142,7 +142,7 @@ npm run dev
 | 手动触发 | 在 `main` 上更新 `latest`，在 `v*` 标签上推送对应版本号 |
 
 - 发布新版本：修改 `package.json` 版本号并提交，再推送对应的 `vX.Y.Z` 标签即可。
-- 发版时会根据提交记录（`feat:`、`fix:`、`perf:`、`docs:` 等）自动生成分类更新日志，写入 GitHub Release 并更新仓库根目录的 `CHANGELOG.md`。
+- 发版时会根据提交记录（`feat:`、`fix:`、`perf:`、`docs:` 等）自动生成分类更新日志，写入 GitHub Release 正文并作为 `CHANGELOG.md` 附件；工作流不会再往 `main` 推送提交，保持各平台提交历史一致。
 - GitHub Release 附件提供 `amd64` / `arm64` 离线镜像压缩包（下载后 `docker load -i gitea-workbench-vX.Y.Z-amd64.tar.gz` 即可导入）以及 `SHA256SUMS.txt` 校验文件。
 
 - 推送 Docker Hub 需要在 GitHub 仓库 **Settings → Secrets and variables → Actions** 添加 `DOCKERHUB_TOKEN`（Docker Hub 访问令牌，权限 **Read & Write**）。

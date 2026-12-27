@@ -168,16 +168,24 @@ test('groupProjects：双方无提交记录时无法确认（即使 README 一�
   assert.equal(groups[0].relation, 'unknown');
 });
 
-test('groupProjects：忽略历史 status-* Topics 与大小写差异，不误报 Topics 差异', () => {
+test('groupProjects：描述、Topics、语言等元数据不同不影响同一仓库判定，也不列为差异', () => {
   const groups = groupProjects(
     [
-      makeProject({ topics: ['Docker', 'Next.js', 'status-done'] }),
-      githubProject({ topics: ['docker', 'next.js'] }),
+      makeProject({
+        topics: ['Docker', 'status-done'],
+        description: '旧描述',
+        language: 'TypeScript',
+      }),
+      githubProject({
+        topics: ['nextjs'],
+        description: '新描述',
+        language: 'JavaScript',
+      }),
     ],
     ['inst-gitea', 'inst-github'],
   );
   assert.equal(groups[0].relation, 'same');
-  assert.ok(!groups[0].differences.includes('Topics 有差异'));
+  assert.deepEqual(groups[0].differences, []);
 });
 
 test('memberKey：包含实例 id，区分同平台多实例同名仓库', () => {

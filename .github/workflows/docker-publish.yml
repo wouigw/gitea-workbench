@@ -205,21 +205,10 @@ jobs:
             gitea-workbench-${{ github.ref_name }}-amd64.tar.gz
             gitea-workbench-${{ github.ref_name }}-arm64.tar.gz
             SHA256SUMS.txt
+            CHANGELOG.md
 
       - name: Fix legacy release changelog links
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: node .github/scripts/fix-release-links.mjs
-
-      - name: Commit CHANGELOG.md
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add CHANGELOG.md
-          if git diff --cached --quiet; then
-            echo "CHANGELOG.md 无变化"
-            exit 0
-          fi
-          git commit -m "docs: 更新 CHANGELOG 至 ${{ github.ref_name }}"
-          git push origin HEAD:main
