@@ -128,13 +128,14 @@ npm run dev
 
 ## 镜像发布
 
-推送 `main` 或版本标签后，GitHub Actions 自动构建 `linux/amd64` / `linux/arm64` 镜像，并同时推送到 Docker Hub（`islanddddddd/gitea-workbench`）与 GitHub Packages（`ghcr.io/wouigw/gitea-workbench`）：
+只有发布版本标签（`v*`）才会触发镜像构建，推送到 `main` 不会构建镜像。构建使用 `linux/amd64` / `linux/arm64` 双架构，并同时推送到 Docker Hub（`islanddddddd/gitea-workbench`）与 GitHub Packages（`ghcr.io/wouigw/gitea-workbench`）：
 
 | 触发方式 | 镜像标签 |
 | --- | --- |
-| 推送到 `main` | `latest` |
-| 推送 `v1.2.3` 标签 | `1.2.3`，并自动创建 GitHub Release |
+| 推送 `v1.2.3` 标签 | `1.2.3`、`latest`，并自动创建 GitHub Release |
 | 手动触发 | 在 `main` 上更新 `latest`，在 `v*` 标签上推送对应版本号 |
+
+- 发布新版本：修改 `package.json` 版本号并提交，再推送对应的 `vX.Y.Z` 标签即可。
 
 - 推送 Docker Hub 需要在 GitHub 仓库 **Settings → Secrets and variables → Actions** 添加 `DOCKERHUB_TOKEN`（Docker Hub 访问令牌，权限 **Read & Write**）。
 - 推送 GitHub Packages 使用 Actions 内置的 `GITHUB_TOKEN`，无需额外配置；首次发布后若需公开拉取，请在仓库的 Packages 设置中将包可见性设为 Public。
