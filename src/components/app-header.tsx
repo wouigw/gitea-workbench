@@ -47,8 +47,11 @@ export function AppHeader({
               <span className="truncate text-[15px] font-semibold leading-none tracking-[-0.015em] text-text">
                 Gitea Workbench
               </span>
-              <span className="hidden rounded border border-border px-1.5 py-px font-mono text-[9px] uppercase leading-[1.35] tracking-[0.12em] text-faint md:inline-block">
-                v1.0
+              <span
+                title={`当前版本 v${process.env.NEXT_PUBLIC_APP_VERSION || '0.0.0'}`}
+                className="hidden rounded border border-border px-1.5 py-px font-mono text-[9px] leading-[1.35] tracking-[0.06em] text-faint md:inline-block"
+              >
+                v{process.env.NEXT_PUBLIC_APP_VERSION || '0.0.0'}
               </span>
             </div>
             <p className="mt-1 hidden font-mono text-[9.5px] uppercase leading-none tracking-[0.17em] text-faint sm:block">
