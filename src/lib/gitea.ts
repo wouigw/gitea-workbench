@@ -386,10 +386,33 @@ export async function fetchCommits(
     .sort((a, b) => (parseTimestamp(b.date) ?? 0) - (parseTimestamp(a.date) ?? 0));
 
   const headerTotal = Number.parseInt(headers.get('x-total-count') ?? '', 10);
-  const totalCount =
+  let totalCount =
     Number.isFinite(headerTotal) && headerTotal >= 0
       ? Math.max(headerTotal, commits.length)
       : commits.length;
+
+  // GitHub 的提交列表接口不返回 X-Total-Count；当存在下一页时用 per_page=1 探测 Link 的 last 页码得到精确总数
+  if (
+    config.platform === 'github' &&
+    !(Number.isFinite(headerTotal) && headerTotal >= 0) &&
+    /rel="last"/.test(headers.get('link') ?? '')
+  ) {
+    try {
+      const probe = await giteaRequest<GiteaCommit[]>(
+        config,
+        `/repos/${seg(owner)}/${seg(repo)}/commits?per_page=1&page=1`,
+      );
+      const lastPageMatch = /[?&]page=(\d+)>;\s*rel="last"/.exec(probe.headers.get('link') ?? '');
+      if (lastPageMatch) {
+        const lastPage = Number.parseInt(lastPageMatch[1], 10);
+        if (Number.isFinite(lastPage) && lastPage > 0) {
+          totalCount = Math.max(lastPage, commits.length);
+        }
+      }
+    } catch {
+      // 探测失败时保留已拉取到的提交数
+    }
+  }
 
   return { commits, totalCount };
 }

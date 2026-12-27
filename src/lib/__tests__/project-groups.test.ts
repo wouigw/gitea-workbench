@@ -168,6 +168,18 @@ test('groupProjects：双方无提交记录但 README 完全一致时视为同�
   assert.equal(groups[0].relation, 'same');
 });
 
+test('groupProjects：忽略历史 status-* Topics 与大小写差异，不误报 Topics 差异', () => {
+  const groups = groupProjects(
+    [
+      makeProject({ topics: ['Docker', 'Next.js', 'status-done'] }),
+      githubProject({ topics: ['docker', 'next.js'] }),
+    ],
+    ['inst-gitea', 'inst-github'],
+  );
+  assert.equal(groups[0].relation, 'same');
+  assert.ok(!groups[0].differences.includes('Topics 有差异'));
+});
+
 test('memberKey：包含实例 id，区分同平台多实例同名仓库', () => {
   const a = makeProject({ instanceId: 'inst-1', fullName: 'alice/demo' });
   const b = makeProject({ instanceId: 'inst-2', fullName: 'alice/demo' });
