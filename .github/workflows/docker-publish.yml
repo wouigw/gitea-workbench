@@ -206,6 +206,12 @@ jobs:
             gitea-workbench-${{ github.ref_name }}-arm64.tar.gz
             SHA256SUMS.txt
 
+      - name: Fix legacy release changelog links
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: node .github/scripts/fix-release-links.mjs
+
       - name: Commit CHANGELOG.md
         run: |
           git config user.name "github-actions[bot]"

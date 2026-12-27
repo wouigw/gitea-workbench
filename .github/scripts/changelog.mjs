@@ -102,7 +102,9 @@ for (const group of GROUPS) {
 }
 if (!body) body = '- 无提交记录\n\n';
 if (previousTag) {
-  body += `**完整变更**：\`${previousTag}...${tag}\`\n`;
+  const repo = process.env.GITHUB_REPOSITORY || 'wouigw/gitea-workbench';
+  const compareUrl = `https://github.com/${repo}/compare/${previousTag}...${tag}`;
+  body += `**完整变更**：[${previousTag}...${tag}](${compareUrl})\n`;
 }
 
 const section = `## ${tag} (${date})\n\n${body}`;
