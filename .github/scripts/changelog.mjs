@@ -135,6 +135,9 @@ const commits = rawLog
       })
   : [];
 
+const todayShanghai = () =>
+  new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date());
+
 const date = (() => {
   if (exists) {
     try {
@@ -144,7 +147,7 @@ const date = (() => {
       // 回退到今天
     }
   }
-  return new Date().toISOString().slice(0, 10);
+  return todayShanghai();
 })();
 
 const grouped = new Map();

@@ -2,6 +2,14 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，版本变更记录如下。
 
+## v1.0.16 (2026-12-28)
+
+### 🔧 构建与维护
+
+- 发版前预生成根目录 CHANGELOG，Release 正文改为提取该记录，补充 v1.0.15 日志（5b7caca）
+
+**完整变更**：[v1.0.15...v1.0.16](https://github.com/wouigw/gitea-workbench/compare/v1.0.15...v1.0.16)
+
 ## v1.0.15 (2026-12-28)
 
 ### 🐛 问题修复
