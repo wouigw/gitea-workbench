@@ -142,6 +142,8 @@ export interface ResolvedInstance {
   platform: PlatformType;
   baseUrl: string;
   token: string;
+  /** 已保存密文但无法解密（通常是加密主密钥被更换或 .token.key 丢失） */
+  tokenDecryptFailed: boolean;
   source: 'env' | 'settings';
   excludedRepos: string[];
 }
@@ -155,6 +157,7 @@ export interface InstanceView {
   source: 'env' | 'settings';
   hasToken: boolean;
   tokenHint: string;
+  tokenDecryptFailed: boolean;
   excludedRepos: string[];
 }
 

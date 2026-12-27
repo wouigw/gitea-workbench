@@ -130,6 +130,12 @@ async function giteaRequest<T>(
   path: string,
 ): Promise<GiteaRequestResult<T>> {
   const adapter = getPlatformAdapter(config.platform);
+  if (!config.token.trim()) {
+    throw new GiteaError('未配置访问令牌，请在「设置 → 平台管理」中填写', {
+      code: 'GITEA_NO_TOKEN',
+      detail: config.platform === 'github' ? 'GitHub 平台需要 Personal Access Token' : 'Gitea 平台需要访问令牌',
+    });
+  }
   const url = `${adapter.apiRoot(config.baseUrl)}${path}`;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);

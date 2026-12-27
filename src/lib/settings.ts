@@ -165,18 +165,22 @@ export function sealInstanceToken(instance: StoredInstance, plainToken: string):
 export function resolveInstances(): ResolvedInstance[] {
   const settings = readSettings();
   if (settings.instances.length > 0) {
-    return settings.instances.map((item) => ({
-      id: item.id,
-      label: item.label,
-      platform: item.platform,
-      baseUrl: item.baseUrl,
-      token:
+    return settings.instances.map((item) => {
+      const token =
         item.source === 'env'
           ? (process.env.GITEA_TOKEN?.trim() ?? '')
-          : decryptToken(item.tokenEncrypted),
-      source: item.source,
-      excludedRepos: item.excludedRepos,
-    }));
+          : decryptToken(item.tokenEncrypted);
+      return {
+        id: item.id,
+        label: item.label,
+        platform: item.platform,
+        baseUrl: item.baseUrl,
+        token,
+        tokenDecryptFailed: item.source === 'settings' && Boolean(item.tokenEncrypted) && !token,
+        source: item.source,
+        excludedRepos: item.excludedRepos,
+      };
+    });
   }
 
   const envUrl = process.env.GITEA_URL?.trim();
@@ -190,6 +194,7 @@ export function resolveInstances(): ResolvedInstance[] {
         platform: 'gitea',
         baseUrl: normalized,
         token: envToken,
+        tokenDecryptFailed: false,
         source: 'env',
         excludedRepos: [],
       },
@@ -214,6 +219,7 @@ export function toInstanceView(instance: ResolvedInstance): SettingsPayload['ins
     source: instance.source,
     hasToken: Boolean(instance.token),
     tokenHint: maskToken(instance.token),
+    tokenDecryptFailed: instance.tokenDecryptFailed,
     excludedRepos: instance.excludedRepos,
   };
 }

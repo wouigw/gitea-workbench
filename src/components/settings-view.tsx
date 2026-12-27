@@ -93,6 +93,7 @@ interface InstanceDraft {
   tokenInput: string;
   hasToken: boolean;
   tokenHint: string;
+  tokenDecryptFailed: boolean;
   source: 'env' | 'settings';
   excludedRepos: string[];
 }
@@ -117,6 +118,7 @@ function toDraft(instance: SettingsPayload['instances'][number]): InstanceDraft 
     tokenInput: '',
     hasToken: instance.hasToken,
     tokenHint: instance.tokenHint,
+    tokenDecryptFailed: instance.tokenDecryptFailed,
     source: instance.source,
     excludedRepos: instance.excludedRepos,
   };
@@ -164,6 +166,8 @@ export function SettingsView({ payload, saving, onClose, onSave, onSynced }: Set
   );
   const savedIdsKey = savedInstanceIds.join(',');
 
+  const hasChangesRef = useRef(false);
+
   useEffect(() => {
     const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const previousOverflow = document.body.style.overflow;
@@ -172,6 +176,12 @@ export function SettingsView({ payload, saving, onClose, onSave, onSynced }: Set
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === 'Escape' && !saving) {
         event.preventDefault();
+        if (
+          hasChangesRef.current &&
+          !window.confirm('有未保存的更改，确定放弃并关闭设置吗？')
+        ) {
+          return;
+        }
         onClose();
       }
     }
@@ -319,6 +329,7 @@ export function SettingsView({ payload, saving, onClose, onSave, onSynced }: Set
       tokenInput: '',
       hasToken: false,
       tokenHint: '',
+      tokenDecryptFailed: false,
       source: 'settings',
       excludedRepos: [],
     };
@@ -373,6 +384,14 @@ export function SettingsView({ payload, saving, onClose, onSave, onSynced }: Set
       );
     });
 
+  hasChangesRef.current = hasChanges;
+
+  function requestClose() {
+    if (saving) return;
+    if (hasChanges && !window.confirm('有未保存的更改，确定放弃并关闭设置吗？')) return;
+    onClose();
+  }
+
   return (
     <div className="fixed inset-0 z-[70] flex flex-col bg-bg">
       {/* 顶部栏 */}
@@ -384,7 +403,7 @@ export function SettingsView({ payload, saving, onClose, onSave, onSynced }: Set
         <button
           ref={closeButtonRef}
           type="button"
-          onClick={onClose}
+          onClick={requestClose}
           disabled={saving}
           aria-label="返回工作台"
           title="返回工作台（Esc）"
@@ -399,7 +418,7 @@ export function SettingsView({ payload, saving, onClose, onSave, onSynced }: Set
         {/* 左侧导航栏 */}
         <nav
           aria-label="设置导航"
-          className="w-[168px] shrink-0 border-r border-border bg-surface/40 p-2.5 sm:w-[208px] sm:p-3"
+          className="flex w-[168px] shrink-0 flex-col border-r border-border bg-surface/40 p-2.5 sm:w-[208px] sm:p-3"
         >
           <p className="eyebrow mb-2 px-2.5 pt-1">Settings</p>
           <ul className="space-y-1">
@@ -426,6 +445,12 @@ export function SettingsView({ payload, saving, onClose, onSave, onSynced }: Set
               );
             })}
           </ul>
+          <p
+            className="mt-auto px-2.5 pb-1 pt-4 font-mono text-[10.5px] leading-4 text-faint"
+            title="当前版本"
+          >
+            v{process.env.NEXT_PUBLIC_APP_VERSION || '0.0.0'}
+          </p>
         </nav>
 
         {/* 右侧内容区 */}
@@ -525,7 +550,9 @@ export function SettingsView({ payload, saving, onClose, onSave, onSynced }: Set
                                     ? '由 .env 提供，网页不可修改'
                                     : item.hasToken
                                       ? `已加密保存 ${item.tokenHint}，留空表示不修改`
-                                      : '粘贴 token（只需仓库读取权限，工作台对仓库只读）'
+                                      : item.tokenDecryptFailed
+                                        ? '令牌无法解密，请重新粘贴 token'
+                                        : '粘贴 token（只需仓库读取权限，工作台对仓库只读）'
                                 }
                                 className="h-9 w-full rounded-lg border border-border bg-surface-2 px-2.5 font-mono text-[12px] text-text placeholder:text-faint disabled:opacity-60 focus:border-accent/50 focus:outline-none"
                               />
@@ -587,7 +614,18 @@ export function SettingsView({ payload, saving, onClose, onSave, onSynced }: Set
                                 <span className="truncate">{item.baseUrl}</span>
                                 <span className="inline-flex items-center gap-1">
                                   <ShieldCheck className="h-3 w-3" strokeWidth={1.8} aria-hidden />
-                                  {item.hasToken ? `令牌 ${item.tokenHint}` : '未配置令牌'}
+                                  {item.tokenDecryptFailed ? (
+                                    <span
+                                      className="text-warning"
+                                      title="已保存的令牌无法解密，通常是加密主密钥被更换或 .token.key 丢失"
+                                    >
+                                      令牌无法解密，请编辑重新填写
+                                    </span>
+                                  ) : item.hasToken ? (
+                                    `令牌 ${item.tokenHint}`
+                                  ) : (
+                                    '未配置令牌'
+                                  )}
                                 </span>
                                 <span>隐藏 {item.excludedRepos.length} 个仓库</span>
                               </div>
@@ -1129,7 +1167,7 @@ export function SettingsView({ payload, saving, onClose, onSave, onSynced }: Set
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={onClose}
+            onClick={requestClose}
             disabled={saving}
             className="inline-flex h-9 items-center rounded-lg border border-border bg-surface px-3.5 text-[12.5px] font-medium text-muted transition-colors hover:border-border-strong hover:text-text disabled:opacity-50"
           >
