@@ -30,11 +30,10 @@ function sharesCommit(a: Project, b: Project): boolean {
 type PairRelation = 'same' | 'different' | 'unknown';
 
 /**
- * 判断两个同名仓库是否为同一个仓库：
- * - 双方都有提交记录时，只要存在相同 SHA 即视为同一仓库（镜像/多平台同步）；
+ * 仅根据仓库名（分组键）与提交记录判断是否为同一仓库：
+ * - 双方都有提交记录时，存在相同 SHA 即视为同一仓库（镜像/多平台同步）；
  *   完全没有交集则视为不同仓库。
- * - 任一方缺少提交记录（空仓库或读取失败）时，仅当两边 README 完全一致才视为同一仓库，
- *   否则无法确认。
+ * - 任一方没有提交记录（空仓库或读取失败）时无法确认，标记为 unknown。
  */
 function pairRelation(a: Project, b: Project): PairRelation {
   if (sharesCommit(a, b)) return 'same';
@@ -43,11 +42,6 @@ function pairRelation(a: Project, b: Project): PairRelation {
   const bHasCommits = b.commits.length > 0;
   if (aHasCommits && bHasCommits) return 'different';
 
-  const readmeA = normalizeText(a.readme);
-  const readmeB = normalizeText(b.readme);
-  if (readmeA && readmeA === readmeB) return 'same';
-
-  if (a.empty !== b.empty) return 'different';
   return 'unknown';
 }
 

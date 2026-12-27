@@ -157,15 +157,15 @@ test('groupProjects：双方都无提交记录且 README 不同时无法确认',
   assert.equal(groups[0].relation, 'unknown');
 });
 
-test('groupProjects：双方无提交记录但 README 完全一致时视为同一仓库', () => {
+test('groupProjects：双方无提交记录时无法确认（即使 README 一致）', () => {
   const groups = groupProjects(
     [
       makeProject({ commits: [], readme: '# Demo\n', totalCommits: 0 }),
-      githubProject({ commits: [], readme: '# Demo\r\n', totalCommits: 0 }),
+      githubProject({ commits: [], readme: '# Demo\n', totalCommits: 0 }),
     ],
     ['inst-gitea', 'inst-github'],
   );
-  assert.equal(groups[0].relation, 'same');
+  assert.equal(groups[0].relation, 'unknown');
 });
 
 test('groupProjects：忽略历史 status-* Topics 与大小写差异，不误报 Topics 差异', () => {
