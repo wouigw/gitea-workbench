@@ -2,6 +2,18 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，版本变更记录如下。
 
+## v1.0.12 (2026-12-28)
+
+### ✨ 新功能
+
+- 顶栏左上角版本徽标自动显示当前版本号，发布 v1.0.12（26abb87）
+
+### 📝 文档
+
+- README 徽章改用 badgen 与 GitHub 原生构建徽章，修复 shields.io 无法加载（8906ee7）
+
+**完整变更**：[v1.0.11...v1.0.12](https://github.com/wouigw/gitea-workbench/compare/v1.0.11...v1.0.12)
+
 ## v1.0.11 (2026-12-28)
 
 ### 🐛 问题修复
