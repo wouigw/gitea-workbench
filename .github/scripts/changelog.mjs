@@ -1,0 +1,132 @@
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+
+const args = process.argv.slice(2);
+const tag = args.find((arg) => !arg.startsWith('--'));
+if (!tag) {
+  console.error('用法: node changelog.mjs <tag> [--out <file>] [--update-file]');
+  process.exit(1);
+}
+const outIndex = args.indexOf('--out');
+const outFile = outIndex >= 0 ? args[outIndex + 1] : null;
+const updateFile = args.includes('--update-file');
+
+function git(...gitArgs) {
+  return execFileSync('git', gitArgs, {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+  }).trim();
+}
+
+function findPreviousTag(currentTag) {
+  try {
+    return git('describe', '--tags', '--abbrev=0', `${currentTag}^`);
+  } catch {
+    return null;
+  }
+}
+
+const GROUPS = [
+  { id: 'feat', title: '✨ 新功能', types: ['feat'] },
+  { id: 'fix', title: '🐛 问题修复', types: ['fix'] },
+  { id: 'perf', title: '⚡ 性能优化', types: ['perf'] },
+  { id: 'refactor', title: '♻️ 重构', types: ['refactor'] },
+  { id: 'docs', title: '📝 文档', types: ['docs'] },
+  { id: 'test', title: '✅ 测试', types: ['test'] },
+  { id: 'style', title: '💄 样式', types: ['style'] },
+  { id: 'ci', title: '🔧 构建与维护', types: ['ci', 'build', 'chore'] },
+  { id: 'revert', title: '⏪ 回滚', types: ['revert'] },
+  { id: 'other', title: '📦 其他', types: [] },
+];
+
+function categorize(subject) {
+  const match = /^([a-zA-Z]+)(\([^)]*\))?!?:\s*(.+)$/.exec(subject.trim());
+  if (!match) return { id: 'other', text: subject.trim() };
+  const type = match[1].toLowerCase();
+  const group = GROUPS.find((item) => item.types.includes(type));
+  return { id: group ? group.id : 'other', text: match[3].trim() };
+}
+
+const previousTag = findPreviousTag(tag);
+const range = previousTag ? `${previousTag}..${tag}` : tag;
+
+let rawLog = '';
+try {
+  rawLog = git(
+    'log',
+    '--no-merges',
+    '--pretty=format:%h%x1f%s%x1f%an%x1f%ad',
+    '--date=short',
+    range,
+  );
+} catch {
+  rawLog = '';
+}
+
+const commits = rawLog
+  ? rawLog
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => {
+        const [hash, subject, author, date] = line.split('\x1f');
+        return { hash, subject, author, date };
+      })
+  : [];
+
+const date =
+  (() => {
+    try {
+      return git('log', '-1', '--format=%ad', '--date=short', tag);
+    } catch {
+      return new Date().toISOString().slice(0, 10);
+    }
+  })() || new Date().toISOString().slice(0, 10);
+
+const grouped = new Map();
+for (const commit of commits) {
+  const { id, text } = categorize(commit.subject);
+  const list = grouped.get(id) ?? [];
+  list.push({ ...commit, text });
+  grouped.set(id, list);
+}
+
+let body = '';
+for (const group of GROUPS) {
+  const items = grouped.get(group.id);
+  if (!items || items.length === 0) continue;
+  body += `### ${group.title}\n\n`;
+  for (const item of items) {
+    body += `- ${item.text}（${item.hash}）\n`;
+  }
+  body += '\n';
+}
+if (!body) body = '- 无提交记录\n\n';
+if (previousTag) {
+  body += `**完整变更**：\`${previousTag}...${tag}\`\n`;
+}
+
+const section = `## ${tag} (${date})\n\n${body}`;
+
+if (outFile) {
+  fs.writeFileSync(outFile, body, 'utf8');
+}
+
+if (updateFile) {
+  const defaultHeader = '# 更新日志\n\n本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，版本变更记录如下。\n\n';
+  const existing = fs.existsSync('CHANGELOG.md') ? fs.readFileSync('CHANGELOG.md', 'utf8') : defaultHeader;
+  const sectionStart = existing.search(/^## /m);
+  const header = sectionStart === -1 ? existing.replace(/\n*$/, '\n\n') : existing.slice(0, sectionStart);
+  const rest = sectionStart === -1 ? '' : existing.slice(sectionStart);
+
+  const sections = [];
+  const matches = [...rest.matchAll(/^## .*$/gm)];
+  for (let i = 0; i < matches.length; i += 1) {
+    const start = matches[i].index;
+    const end = matches[i + 1]?.index ?? rest.length;
+    sections.push(rest.slice(start, end).trim());
+  }
+
+  const filtered = sections.filter((item) => !item.startsWith(`## ${tag} `));
+  const next = `${header}${section}\n${filtered.join('\n\n')}${filtered.length > 0 ? '\n' : ''}`;
+  fs.writeFileSync('CHANGELOG.md', next, 'utf8');
+}

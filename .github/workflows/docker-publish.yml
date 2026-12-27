@@ -18,12 +18,25 @@ env:
   GHCR_IMAGE_NAME: ghcr.io/wouigw/gitea-workbench
 
 jobs:
-  docker:
-    name: Build & Push (linux/amd64)
-    runs-on: ubuntu-latest
+  build:
+    name: Build (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-latest
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Prepare
+        run: |
+          platform='${{ matrix.platform }}'
+          echo "PLATFORM_PAIR=${platform//\//-}" >> "$GITHUB_ENV"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -41,7 +54,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Extract metadata (tags, labels)
+      - name: Extract metadata (labels)
         id: meta
         uses: docker/metadata-action@v5
         with:
@@ -52,26 +65,134 @@ jobs:
             type=raw,value=latest,enable=${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) || startsWith(github.ref, 'refs/tags/v') }}
             type=semver,pattern={{version}}
 
-      - name: Build and push
+      - name: Build and push to Docker Hub by digest
+        id: build_dh
         uses: docker/build-push-action@v6
         with:
           context: .
-          platforms: linux/amd64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
+          platforms: ${{ matrix.platform }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=min
+          outputs: type=image,name=${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=${{ env.PLATFORM_PAIR }}
+          cache-to: type=gha,mode=min,scope=${{ env.PLATFORM_PAIR }}
+
+      - name: Push to GitHub Container Registry by digest
+        id: build_ghcr
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          labels: ${{ steps.meta.outputs.labels }}
+          outputs: type=image,name=${{ env.GHCR_IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=${{ env.PLATFORM_PAIR }}
+
+      - name: Export digest info
+        run: |
+          mkdir -p /tmp/digests
+          jq -n \
+            --arg platform "${{ matrix.platform }}" \
+            --arg dockerhubDigest "${{ steps.build_dh.outputs.digest }}" \
+            --arg ghcrDigest "${{ steps.build_ghcr.outputs.digest }}" \
+            '{platform: $platform, dockerhubDigest: $dockerhubDigest, ghcrDigest: $ghcrDigest}' \
+            > "/tmp/digests/${PLATFORM_PAIR}.json"
+
+      - name: Upload digest artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: digest-${{ env.PLATFORM_PAIR }}
+          path: /tmp/digests/*.json
+          retention-days: 1
+
+  merge:
+    name: Merge Multi-Arch Manifests
+    needs: [build]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download digest artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: /tmp/digests
+          pattern: digest-*
+          merge-multiple: true
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Extract Docker Hub tags
+        id: meta_dh
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE_NAME }}
+          tags: |
+            type=raw,value=latest,enable=${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) || startsWith(github.ref, 'refs/tags/v') }}
+            type=semver,pattern={{version}}
+
+      - name: Extract GHCR tags
+        id: meta_ghcr
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.GHCR_IMAGE_NAME }}
+          tags: |
+            type=raw,value=latest,enable=${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) || startsWith(github.ref, 'refs/tags/v') }}
+            type=semver,pattern={{version}}
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: islanddddddd
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create Docker Hub manifest list
+        run: |
+          TAGS=$(echo "${{ steps.meta_dh.outputs.tags }}" | sed '/^$/d;s/^/-t /' | tr '\n' ' ')
+          DIGESTS=$(jq -r '.dockerhubDigest' /tmp/digests/*.json | sed 's|^|${{ env.IMAGE_NAME }}@|' | tr '\n' ' ')
+          echo "Creating Docker Hub manifest for: $TAGS"
+          docker buildx imagetools create $TAGS $DIGESTS
+
+      - name: Create GHCR manifest list
+        run: |
+          TAGS=$(echo "${{ steps.meta_ghcr.outputs.tags }}" | sed '/^$/d;s/^/-t /' | tr '\n' ' ')
+          DIGESTS=$(jq -r '.ghcrDigest' /tmp/digests/*.json | sed 's|^|${{ env.GHCR_IMAGE_NAME }}@|' | tr '\n' ' ')
+          echo "Creating GHCR manifest for: $TAGS"
+          docker buildx imagetools create $TAGS $DIGESTS
 
   release:
     name: Create GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: docker
+    needs: merge
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Generate changelog
+        run: node .github/scripts/changelog.mjs "${{ github.ref_name }}" --out release-notes.md --update-file
+
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
-          generate_release_notes: true
+          body_path: release-notes.md
+
+      - name: Commit CHANGELOG.md
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add CHANGELOG.md
+          if git diff --cached --quiet; then
+            echo "CHANGELOG.md 无变化"
+            exit 0
+          fi
+          git commit -m "docs: 更新 CHANGELOG 至 ${{ github.ref_name }}"
+          git push origin HEAD:main
