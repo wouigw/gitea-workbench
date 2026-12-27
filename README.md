@@ -19,7 +19,7 @@
 
 ### 方式一：直接拉取镜像（免构建）
 
-镜像同时发布在 Docker Hub 与 GitHub Packages，均支持 `linux/amd64` 与 `linux/arm64`：
+镜像同时发布在 Docker Hub 与 GitHub Packages，支持 `linux/amd64`：
 
 - Docker Hub：`islanddddddd/gitea-workbench`
 - GitHub Packages：`ghcr.io/wouigw/gitea-workbench`
@@ -128,7 +128,7 @@ npm run dev
 
 ## 镜像发布
 
-只有发布版本标签（`v*`）才会触发镜像构建，推送到 `main` 不会构建镜像。构建使用 `linux/amd64` / `linux/arm64` 双架构，并同时推送到 Docker Hub（`islanddddddd/gitea-workbench`）与 GitHub Packages（`ghcr.io/wouigw/gitea-workbench`）：
+只有发布版本标签（`v*`）才会触发镜像构建，推送到 `main` 不会构建镜像。构建 `linux/amd64` 镜像，并同时推送到 Docker Hub（`islanddddddd/gitea-workbench`）与 GitHub Packages（`ghcr.io/wouigw/gitea-workbench`）：
 
 | 触发方式 | 镜像标签 |
 | --- | --- |
