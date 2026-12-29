@@ -64,9 +64,101 @@ async function requestJson<T>(input: string, init?: RequestInit): Promise<T> {
   return payload as T;
 }
 
-export function fetchProjects(instanceId?: string | null): Promise<ProjectsPayload> {
+const projectsEtagCache = new Map<string, string>();
+
+function projectsCacheKey(instanceId?: string | null): string {
+  return instanceId?.trim() || '__all__';
+}
+
+export async function fetchProjects(instanceId?: string | null): Promise<ProjectsPayload> {
   const query = instanceId ? `?instanceId=${encodeURIComponent(instanceId)}` : '';
-  return requestJson(`/api/projects${query}`);
+  let response: Response;
+  try {
+    response = await fetch(`/api/projects${query}`, {
+      cache: 'no-store',
+      headers: { Accept: 'application/json' },
+    });
+  } catch {
+    throw new ApiError('无法连接工作台服务，请确认服务正在运行。', {
+      status: 0,
+      code: 'NETWORK_ERROR',
+    });
+  }
+
+  let payload: unknown = null;
+  try {
+    payload = await response.json();
+  } catch {
+    payload = null;
+  }
+
+  if (!response.ok) {
+    const body = (payload ?? {}) as Partial<ApiErrorBody>;
+    throw new ApiError(body.error || `请求失败（HTTP ${response.status}）`, {
+      status: response.status,
+      code: body.code ?? null,
+      detail: body.detail ?? null,
+    });
+  }
+
+  const etag = response.headers.get('etag');
+  if (etag) projectsEtagCache.set(projectsCacheKey(instanceId), etag);
+  return payload as ProjectsPayload;
+}
+
+export type FetchProjectsConditionalResult =
+  | { changed: false }
+  | { changed: true; payload: ProjectsPayload };
+
+/** 条件轮询：携带上次 ETag，服务端无变化返回 304 时跳过 JSON 下载与解析 */
+export async function fetchProjectsIfChanged(
+  instanceId?: string | null,
+): Promise<FetchProjectsConditionalResult> {
+  const key = projectsCacheKey(instanceId);
+  const query = instanceId ? `?instanceId=${encodeURIComponent(instanceId)}` : '';
+  const knownEtag = projectsEtagCache.get(key);
+
+  let response: Response;
+  try {
+    response = await fetch(`/api/projects${query}`, {
+      cache: 'no-store',
+      headers: {
+        Accept: 'application/json',
+        ...(knownEtag ? { 'If-None-Match': knownEtag } : {}),
+      },
+    });
+  } catch {
+    throw new ApiError('无法连接工作台服务，请确认服务正在运行。', {
+      status: 0,
+      code: 'NETWORK_ERROR',
+    });
+  }
+
+  if (response.status === 304) {
+    const etag = response.headers.get('etag');
+    if (etag) projectsEtagCache.set(key, etag);
+    return { changed: false };
+  }
+
+  let payload: unknown = null;
+  try {
+    payload = await response.json();
+  } catch {
+    payload = null;
+  }
+
+  if (!response.ok) {
+    const body = (payload ?? {}) as Partial<ApiErrorBody>;
+    throw new ApiError(body.error || `请求失败（HTTP ${response.status}）`, {
+      status: response.status,
+      code: body.code ?? null,
+      detail: body.detail ?? null,
+    });
+  }
+
+  const etag = response.headers.get('etag');
+  if (etag) projectsEtagCache.set(key, etag);
+  return { changed: true, payload: payload as ProjectsPayload };
 }
 
 export function forceSync(instanceId?: string | null): Promise<ProjectsPayload> {

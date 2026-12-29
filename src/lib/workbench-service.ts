@@ -119,7 +119,7 @@ function repoSignature(repo: GiteaRepository): string {
   ].join('|');
 }
 
-/** 拉取单个仓库的详情原始数据（Topics / 最近提交 / TODO.md / README.md） */
+/** 拉取单个仓库的详情原始数据（Topics / 最近提交 / TODO.md / README.md 四路并行，均受 limiter 控并发） */
 async function fetchRepoRaw(
   repo: GiteaRepository,
   config: GiteaConfig,
@@ -129,34 +129,38 @@ async function fetchRepoRaw(
   const repoIsEmpty = repo.empty === true;
   const warnings: string[] = [];
 
-  /* ----------------------------- Topics ----------------------------- */
-  let topics: string[] = [];
-  try {
-    topics = await limit(() => getTopics(config, owner, name));
-  } catch {
-    topics = Array.isArray(repo.topics)
-      ? repo.topics.filter((topic): topic is string => typeof topic === 'string')
-      : [];
-    warnings.push('Topics 读取失败，已使用仓库元数据中的标签');
-  }
+  const embeddedTopics = Array.isArray(repo.topics)
+    ? repo.topics.filter((topic): topic is string => typeof topic === 'string')
+    : null;
 
-  /* ----------------------------- Commits ---------------------------- */
-  let commits: CommitInfo[] = [];
-  let totalCommits = 0;
-  let commitsKnown = true;
+  const fetchTopics = async (): Promise<string[]> => {
+    // GitHub /user/repos 稳定内联 topics，直接复用可节省 1 次 API 请求/仓库（降低限流压力）
+    if (config.platform === 'github' && embeddedTopics !== null) {
+      return embeddedTopics;
+    }
+    try {
+      return await limit(() => getTopics(config, owner, name));
+    } catch {
+      warnings.push('Topics 读取失败，已使用仓库元数据中的标签');
+      return embeddedTopics ?? [];
+    }
+  };
 
-  if (!repoIsEmpty) {
+  const fetchRepoCommits = async (): Promise<{
+    commits: CommitInfo[];
+    totalCommits: number;
+    commitsKnown: boolean;
+  }> => {
+    if (repoIsEmpty) return { commits: [], totalCommits: 0, commitsKnown: true };
     try {
       const result = await limit(() => fetchCommits(config, owner, name));
-      commits = result.commits;
-      totalCommits = result.totalCount;
+      return { commits: result.commits, totalCommits: result.totalCount, commitsKnown: true };
     } catch {
-      commitsKnown = false;
       warnings.push('提交记录读取失败，活跃度按仓库更新时间估算');
+      return { commits: [], totalCommits: 0, commitsKnown: false };
     }
-  }
+  };
 
-  /* --------------------------- TODO / README ------------------------ */
   const safeFile = async (filePath: string): Promise<string | null> => {
     if (repoIsEmpty) return null;
     try {
@@ -167,14 +171,19 @@ async function fetchRepoRaw(
     }
   };
 
-  const [todoMarkdown, readme] = await Promise.all([safeFile('TODO.md'), safeFile('README.md')]);
+  const [topics, commitData, todoMarkdown, readme] = await Promise.all([
+    fetchTopics(),
+    fetchRepoCommits(),
+    safeFile('TODO.md'),
+    safeFile('README.md'),
+  ]);
 
   return {
     signature: repoSignature(repo),
     topics,
-    commits,
-    totalCommits,
-    commitsKnown,
+    commits: commitData.commits,
+    totalCommits: commitData.totalCommits,
+    commitsKnown: commitData.commitsKnown,
     todoMarkdown,
     readme,
     warnings,

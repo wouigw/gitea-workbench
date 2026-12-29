@@ -1,12 +1,11 @@
 'use client';
 
+import dynamic from 'next/dynamic';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppHeader } from '@/components/app-header';
 import { KanbanBoard } from '@/components/kanban-board';
 import { ListView, type ListStatusFilter } from '@/components/list-view';
 import { OverviewStats } from '@/components/overview-stats';
-import { ProjectDrawer } from '@/components/project-drawer';
-import { SettingsView } from '@/components/settings-view';
 import { Toaster, type ToastItem, type ToastTone } from '@/components/toaster';
 import { Toolbar } from '@/components/toolbar';
 import {
@@ -21,6 +20,7 @@ import { useNow } from '@/hooks/use-now';
 import {
   describeError,
   fetchProjects,
+  fetchProjectsIfChanged,
   fetchSettings,
   forceSync,
   refreshProject,
@@ -28,6 +28,16 @@ import {
   toErrorInfo,
   updateProjectStatus,
 } from '@/lib/client-api';
+
+// 非首屏重组件（含 Markdown 解析器与完整设置面板）按需加载，缩小首屏 JS 体积
+const ProjectDrawer = dynamic(
+  () => import('@/components/project-drawer').then((mod) => mod.ProjectDrawer),
+  { ssr: false },
+);
+const SettingsView = dynamic(
+  () => import('@/components/settings-view').then((mod) => mod.SettingsView),
+  { ssr: false },
+);
 import {
   collectLanguages,
   filterRepoGroups,
@@ -417,17 +427,27 @@ export function Workbench() {
     void loadSettings();
   }, [loadSettings]);
 
-  // 前端不再触发强制同步，只轮询读取服务端已有缓存；仅当内容指纹变化时无刷新替换并提示
+  // 条件轮询（ETag/304）+ 标签页不可见时暂停：仅在数据真实变化时更新页面
   useEffect(() => {
     let cancelled = false;
     let timer: number | null = null;
 
+    const clearTimer = () => {
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
+    };
+
     const schedule = (delayMs: number) => {
-      if (!cancelled) timer = window.setTimeout(tick, delayMs);
+      clearTimer();
+      if (!cancelled && !document.hidden) {
+        timer = window.setTimeout(tick, delayMs);
+      }
     };
 
     const tick = async () => {
-      if (cancelled) return;
+      if (cancelled || document.hidden) return;
       // 手动强制同步或手动标记保存期间跳过本轮，避免覆盖本地操作
       if (syncingRef.current || pendingRef.current.size > 0) {
         schedule(3000);
@@ -436,8 +456,15 @@ export function Workbench() {
 
       const targetId = activeInstanceIdRef.current;
       try {
-        const payload = await fetchProjects(targetId);
+        const result = await fetchProjectsIfChanged(targetId);
         if (cancelled || activeInstanceIdRef.current !== targetId) return;
+
+        if (!result.changed) {
+          schedule(serverSyncingRef.current ? 3000 : 15000);
+          return;
+        }
+
+        const { payload } = result;
         updateServerSyncing(Boolean(payload.syncing));
 
         if (payload.initializing) {
@@ -461,14 +488,24 @@ export function Workbench() {
         // 后台轮询失败静默忽略，保留当前已展示内容
       }
 
-      // 服务端后台同步进行中时加密轮询（3s），平时每 15s 轻量读一次内存缓存
+      // 服务端后台同步进行中时加密轮询（3s），平时每 15s 轻量条件探测一次
       schedule(serverSyncingRef.current ? 3000 : 15000);
     };
 
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        clearTimer();
+      } else if (!cancelled) {
+        schedule(0);
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
     schedule(1500);
     return () => {
       cancelled = true;
-      if (timer !== null) window.clearTimeout(timer);
+      clearTimer();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, [activeInstanceId, applyErrorFromPayload, applyProjectsState, pushToast, updateServerSyncing]);
 
