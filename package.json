@@ -1,6 +1,6 @@
 {
   "name": "gitea-workbench",
-  "version": "1.0.18",
+  "version": "1.0.19",
   "private": true,
   "description": "本地部署的 Gitea / GitHub 个人项目工作台：多平台仓库聚合、自动状态判定与近况看板",
   "scripts": {
