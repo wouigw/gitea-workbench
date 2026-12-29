@@ -23,20 +23,31 @@ import {
   fetchProjects,
   fetchSettings,
   forceSync,
+  refreshProject,
   saveSettings,
   toErrorInfo,
   updateProjectStatus,
 } from '@/lib/client-api';
+import {
+  collectLanguages,
+  filterRepoGroups,
+  hasActiveExtraFilters,
+  parseFiltersFromSearchParams,
+  serializeFiltersToSearchParams,
+  sortRepoGroups,
+} from '@/lib/project-filters';
 import { groupProjects, type RepoGroup } from '@/lib/project-groups';
 import { computeProjectsSignature } from '@/lib/project-signature';
 import { STATUS_META, applyStatusChange, isProjectStatus } from '@/lib/status';
 import type {
   Project,
   ProjectsPayload,
+  ProjectSortMode,
   ProjectStatus,
   SettingsPayload,
   SettingsSaveInput,
   SyncInstanceError,
+  TodoFilterMode,
   ViewMode,
 } from '@/lib/types';
 
@@ -91,8 +102,14 @@ export function Workbench() {
   // 隐藏与恢复共用同一份状态，并持久化，保证刷新与视图切换后一致
   const [hiddenStatuses, setHiddenStatuses] = useState<ProjectStatus[]>(() => readHiddenStatuses());
   const [listStatusFilter, setListStatusFilter] = useState<ListStatusFilter>('all');
+  const [platformFilter, setPlatformFilter] = useState<string>('all');
+  const [languageFilter, setLanguageFilter] = useState<string>('all');
+  const [todoFilter, setTodoFilter] = useState<TodoFilterMode>('all');
+  const [sortMode, setSortMode] = useState<ProjectSortMode>('recent');
+  const [urlReady, setUrlReady] = useState(false);
 
   const [pendingList, setPendingList] = useState<string[]>([]);
+  const [refreshingProjectKey, setRefreshingProjectKey] = useState<string | null>(null);
   const pendingRef = useRef<Set<string>>(new Set());
   const syncingRef = useRef(false);
 
@@ -173,6 +190,42 @@ export function Workbench() {
       // 存储不可用时仅保留本次会话内的隐藏状态
     }
   }, [hiddenStatuses]);
+
+  // 首次挂载从 URL query 恢复筛选与视图偏好
+  useEffect(() => {
+    const parsed = parseFiltersFromSearchParams(new URLSearchParams(window.location.search));
+    if (parsed.query !== undefined) setQuery(parsed.query);
+    if (parsed.platformFilter !== undefined) setPlatformFilter(parsed.platformFilter);
+    if (parsed.languageFilter !== undefined) setLanguageFilter(parsed.languageFilter);
+    if (parsed.todoFilter !== undefined) setTodoFilter(parsed.todoFilter);
+    if (parsed.sortMode !== undefined) setSortMode(parsed.sortMode);
+    if (parsed.view !== undefined) setView(parsed.view);
+    if (parsed.statusFilter !== undefined) setListStatusFilter(parsed.statusFilter);
+    setUrlReady(true);
+  }, []);
+
+  // 筛选/排序/视图变化时同步回 URL query（默认值自动省略）
+  useEffect(() => {
+    if (!urlReady) return;
+    const nextParams = serializeFiltersToSearchParams(
+      {
+        query,
+        platformFilter,
+        languageFilter,
+        todoFilter,
+        sortMode,
+        view,
+        statusFilter: listStatusFilter,
+      },
+      new URLSearchParams(window.location.search),
+    );
+    const nextSearch = nextParams.toString();
+    const targetUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+    const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    if (targetUrl !== currentUrl) {
+      window.history.replaceState(null, '', targetUrl);
+    }
+  }, [urlReady, query, platformFilter, languageFilter, todoFilter, sortMode, view, listStatusFilter]);
 
   // 若列表筛选的状态被隐藏，则回退到「全部状态」，避免筛选与隐藏状态相互矛盾
   useEffect(() => {
@@ -552,29 +605,40 @@ export function Workbench() {
     }
   }
 
-  // 先按隐藏状态与搜索关键词过滤；列表模式再按所选状态过滤
-  const baseFilteredGroups = useMemo(() => {
-    const keyword = query.trim().toLowerCase();
+  async function handleRefreshSingleProject(target: Project) {
+    const key = `${target.instanceId}:${target.fullName}`;
+    if (refreshingProjectKey) return;
+    setRefreshingProjectKey(key);
+    try {
+      const { project: refreshed } = await refreshProject(target);
+      setProjects((previous) =>
+        previous.map((item) =>
+          item.instanceId === refreshed.instanceId &&
+          item.fullName.toLowerCase() === refreshed.fullName.toLowerCase()
+            ? refreshed
+            : item,
+        ),
+      );
+      pushToast('success', `已刷新「${refreshed.name}」（${refreshed.instanceLabel}）。`);
+    } catch (caught) {
+      pushToast('error', `刷新「${target.name}」失败：${describeError(caught)}`);
+    } finally {
+      setRefreshingProjectKey(null);
+    }
+  }
 
-    return groups.filter((group) => {
-      if (hiddenSet.has(group.primary.status)) return false;
+  // 先按隐藏状态与多维条件过滤，再按用户选定维度排序；列表模式额外按所选状态过滤
+  const languages = useMemo(() => collectLanguages(groups), [groups]);
 
-      if (!keyword) return true;
-      return group.members.some((project) => {
-        const haystack = [
-          project.displayName,
-          project.name,
-          project.fullName,
-          project.description,
-          ...project.topics,
-        ]
-          .filter(Boolean)
-          .join(' ')
-          .toLowerCase();
-        return haystack.includes(keyword);
-      });
-    });
-  }, [groups, hiddenSet, query]);
+  const filterCriteria = useMemo(
+    () => ({ query, platformFilter, languageFilter, todoFilter, sortMode }),
+    [query, platformFilter, languageFilter, todoFilter, sortMode],
+  );
+
+  const baseFilteredGroups = useMemo(
+    () => sortRepoGroups(filterRepoGroups(groups, hiddenSet, filterCriteria), sortMode),
+    [groups, hiddenSet, filterCriteria, sortMode],
+  );
 
   const statusCounts = useMemo<Record<ProjectStatus, number>>(
     () => ({
@@ -596,6 +660,8 @@ export function Workbench() {
   const selectedGroup = groups.find((group) => group.key === selectedGroupKey) ?? null;
 
   const showError = !initialLoading && error !== null && projects.length === 0;
+  const hasAnySearchOrFilter =
+    Boolean(query.trim()) || hasActiveExtraFilters(filterCriteria);
 
   function toggleStatusHidden(status: ProjectStatus) {
     setHiddenStatuses((previous) =>
@@ -609,9 +675,17 @@ export function Workbench() {
     setHiddenStatuses([]);
   }
 
+  function resetExtraFilters() {
+    setPlatformFilter('all');
+    setLanguageFilter('all');
+    setTodoFilter('all');
+    setSortMode('recent');
+  }
+
   function resetFilters() {
     setQuery('');
     setListStatusFilter('all');
+    resetExtraFilters();
   }
 
   return (
@@ -652,6 +726,17 @@ export function Workbench() {
                 onViewChange={setView}
                 totalCount={groups.length}
                 filteredCount={filteredGroups.length}
+                instances={settingsPayload?.instances ?? []}
+                platformFilter={platformFilter}
+                onPlatformFilterChange={setPlatformFilter}
+                languages={languages}
+                languageFilter={languageFilter}
+                onLanguageFilterChange={setLanguageFilter}
+                todoFilter={todoFilter}
+                onTodoFilterChange={setTodoFilter}
+                sortMode={sortMode}
+                onSortModeChange={setSortMode}
+                onResetExtraFilters={resetExtraFilters}
               />
             </div>
 
@@ -662,7 +747,7 @@ export function Workbench() {
                 ) : (
                   <EmptyRepos onSync={() => void handleSync()} syncing={syncing} />
                 )
-              ) : query.trim() && baseFilteredGroups.length === 0 ? (
+              ) : hasAnySearchOrFilter && baseFilteredGroups.length === 0 ? (
                 <NoMatches onReset={resetFilters} />
               ) : view === 'board' ? (
                 <KanbanBoard
@@ -702,9 +787,11 @@ export function Workbench() {
           key={selectedGroup.key}
           group={selectedGroup}
           pending={pending.has(selectedGroup.key)}
+          refreshing={refreshingProjectKey !== null}
           now={now}
           onClose={handleCloseDrawer}
           onStatusChange={(group, status) => void handleStatusChange(group, status)}
+          onRefreshProject={(project) => void handleRefreshSingleProject(project)}
         />
       )}
 

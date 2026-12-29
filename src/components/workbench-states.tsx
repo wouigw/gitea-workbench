@@ -174,6 +174,12 @@ export function ErrorState({ error, onRetry }: { error: ErrorInfo; onRetry: () =
           </p>
         )}
 
+        {error.code === 'GITEA_RATE_LIMIT' && (
+          <p className="mx-auto mt-4 max-w-md rounded-lg border border-border bg-surface-2 px-3 py-2.5 text-left text-[11.5px] leading-5 text-faint">
+            平台 API 调用频次已达上限（常见于 GitHub）。可稍后重试，或在「设置 → 平台管理」中调大自动同步间隔、减少同时连接的仓库数量。
+          </p>
+        )}
+
         {error.code === 'GITEA_NOT_FOUND' && (
           <p className="mx-auto mt-4 max-w-md rounded-lg border border-border bg-surface-2 px-3 py-2.5 text-left text-[11.5px] leading-5 text-faint">
             常见原因：Gitea 实例地址填成了个人主页地址。个人主页为{' '}

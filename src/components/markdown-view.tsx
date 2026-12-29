@@ -1,83 +1,33 @@
 'use client';
 
+import { ImageOff } from 'lucide-react';
+import { useState } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { encodeRepoRef, repoBaseUrl } from '@/lib/repo-url';
-import type { Project } from '@/lib/types';
+import { isExternalHttpUrl, resolveMarkdownUrl, type RepoLinkContext } from '@/lib/markdown-url';
 
-type RepoLinkContext = Pick<Project, 'htmlUrl' | 'defaultBranch'>;
+function MarkdownImage({ src, alt }: { src: string; alt: string }) {
+  const [failed, setFailed] = useState(false);
 
-function normalizeRepoPath(path: string): string {
-  const parts: string[] = [];
-  for (const segment of path.replace(/\\/g, '/').split('/')) {
-    if (!segment || segment === '.') continue;
-    if (segment === '..') {
-      parts.pop();
-      continue;
-    }
-    parts.push(segment);
-  }
-  return parts.map((segment) => encodeURIComponent(segment)).join('/');
-}
-
-function splitUrlSuffix(raw: string): { path: string; query: string; hash: string } {
-  let rest = raw;
-  let hash = '';
-  let query = '';
-
-  const hashIndex = rest.indexOf('#');
-  if (hashIndex >= 0) {
-    hash = rest.slice(hashIndex);
-    rest = rest.slice(0, hashIndex);
+  if (failed) {
+    return (
+      <span className="my-2 inline-flex max-w-full items-center gap-1.5 rounded-lg border border-dashed border-border bg-surface-2 px-2.5 py-1.5 text-[11.5px] text-faint">
+        <ImageOff className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} aria-hidden />
+        <span className="truncate">{alt || '图片加载失败'}</span>
+      </span>
+    );
   }
 
-  const queryIndex = rest.indexOf('?');
-  if (queryIndex >= 0) {
-    query = rest.slice(queryIndex);
-    rest = rest.slice(0, queryIndex);
-  }
-
-  return { path: rest, query, hash };
-}
-
-/**
- * 将 README 中的相对链接/图片解析到 Gitea 仓库页面或原始文件地址。
- * 拒绝 javascript: 等危险协议；站内绝对路径（/...）指向 Gitea 站点根。
- */
-function resolveMarkdownUrl(
-  raw: string | undefined,
-  kind: 'link' | 'image',
-  project: RepoLinkContext,
-): string | undefined {
-  const value = (raw ?? '').trim();
-  if (!value) return undefined;
-
-  if (value.startsWith('#')) return kind === 'link' ? value : undefined;
-  if (/^https?:\/\//i.test(value) || value.startsWith('//')) return value;
-  if (kind === 'link' && /^(mailto:|tel:)/i.test(value)) return value;
-  if (/^[a-z][a-z0-9+.-]*:/i.test(value)) return undefined;
-
-  const baseHref = repoBaseUrl(project.htmlUrl);
-  let origin: string;
-  try {
-    origin = new URL(baseHref).origin;
-  } catch {
-    return undefined;
-  }
-
-  if (value.startsWith('/')) return `${origin}${value}`;
-
-  const { path, query, hash } = splitUrlSuffix(value);
-  const normalized = normalizeRepoPath(path);
-  if (!normalized) return undefined;
-
-  const branch = encodeRepoRef(project.defaultBranch || 'main');
-  const route = kind === 'image' ? 'raw' : 'src';
-  return `${baseHref}/${route}/branch/${branch}/${normalized}${query}${hash}`;
-}
-
-function isHttpUrl(url: string): boolean {
-  return /^https?:\/\//i.test(url) || url.startsWith('//');
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={src}
+      alt={alt}
+      loading="lazy"
+      referrerPolicy="no-referrer"
+      onError={() => setFailed(true)}
+    />
+  );
 }
 
 function createComponents(project: RepoLinkContext): Components {
@@ -86,7 +36,7 @@ function createComponents(project: RepoLinkContext): Components {
       const resolved = resolveMarkdownUrl(href, 'link', project);
       if (!resolved) return <span {...props}>{children}</span>;
 
-      if (isHttpUrl(resolved)) {
+      if (isExternalHttpUrl(resolved)) {
         return (
           <a {...props} href={resolved} target="_blank" rel="noopener noreferrer">
             {children}
@@ -101,21 +51,11 @@ function createComponents(project: RepoLinkContext): Components {
       );
     },
 
-    img({ node: _node, src, alt, ...props }) {
+    img({ node: _node, src, alt }) {
       const rawSrc = typeof src === 'string' ? src : '';
       const resolved = resolveMarkdownUrl(rawSrc, 'image', project);
       if (!resolved) return null;
-
-      return (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          {...props}
-          src={resolved}
-          alt={alt ?? ''}
-          loading="lazy"
-          referrerPolicy="no-referrer"
-        />
-      );
+      return <MarkdownImage src={resolved} alt={alt ?? ''} />;
     },
 
     table({ node: _node, children, ...props }) {

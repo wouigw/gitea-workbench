@@ -589,6 +589,50 @@ export async function forceSync(
 }
 
 /**
+ * 强制刷新单个仓库并同步更新内存缓存（供详情抽屉「刷新当前仓库」按钮使用）。
+ * 全程只读，不影响其他仓库缓存。
+ */
+export async function refreshSingleProject(
+  config: GiteaConfig,
+  owner: string,
+  repo: string,
+): Promise<Project> {
+  const state = getCacheState(config.instanceId);
+  const fullNameLower = `${owner}/${repo}`.toLowerCase();
+  const repoInfo = await getRepo(config, owner, repo);
+  const limiter = createLimiter(REPO_CONCURRENCY);
+  const raw = await fetchRepoRaw(repoInfo, config, limiter);
+  const nowMs = Date.now();
+  const manualStatuses = readManualStatuses();
+  const refreshed = buildProjectFromRaw(repoInfo, config, raw, nowMs, manualStatuses);
+
+  if (raw.warnings.length === 0) state.repoRaw.set(fullNameLower, raw);
+  else state.repoRaw.delete(fullNameLower);
+
+  const snapshot = state.snapshot;
+  if (snapshot) {
+    const exists = snapshot.payload.projects.some(
+      (project) => project.fullName.toLowerCase() === fullNameLower,
+    );
+    const nextProjects = exists
+      ? snapshot.payload.projects.map((project) =>
+          project.fullName.toLowerCase() === fullNameLower ? refreshed : project,
+        )
+      : [...snapshot.payload.projects, refreshed];
+    nextProjects.sort(compareProjects);
+    state.snapshot = {
+      ...snapshot,
+      payload: {
+        ...snapshot.payload,
+        projects: nextProjects,
+      },
+    };
+  }
+
+  return refreshed;
+}
+
+/**
  * 保存手动状态到工作台服务器本地文件，并同步更新内存缓存中的单个项目。
  * 全程不向 Gitea/GitHub 发起任何写请求；target 为 null 表示清除本地标记、恢复自动识别。
  */

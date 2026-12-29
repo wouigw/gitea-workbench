@@ -1,12 +1,15 @@
 import type {
   ApiErrorBody,
   Project,
+  ProjectRefreshResponse,
   ProjectsPayload,
   ProjectStatus,
   SettingsPayload,
   SettingsSaveInput,
   StatusUpdateResponse,
   SyncStatusPayload,
+  TestConnectionInput,
+  TestConnectionResponse,
 } from './types';
 
 export class ApiError extends Error {
@@ -96,6 +99,24 @@ export function saveSettings(settings: SettingsSaveInput): Promise<SettingsPaylo
   return requestJson('/api/settings', {
     method: 'PUT',
     body: JSON.stringify(settings),
+  });
+}
+
+export function testConnection(input: TestConnectionInput): Promise<TestConnectionResponse> {
+  return requestJson('/api/settings/test', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export function refreshProject(
+  project: Pick<Project, 'owner' | 'name' | 'instanceId'>,
+): Promise<ProjectRefreshResponse> {
+  const owner = encodeURIComponent(project.owner);
+  const repo = encodeURIComponent(project.name);
+  return requestJson(`/api/projects/${owner}/${repo}/refresh`, {
+    method: 'POST',
+    body: JSON.stringify({ instanceId: project.instanceId }),
   });
 }
 

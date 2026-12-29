@@ -1,6 +1,5 @@
 import { notifyAutoSyncSettingsChanged } from '@/lib/auto-sync';
 import { errorResponse, jsonNoStore } from '@/lib/http';
-import { configFromInstance } from '@/lib/gitea';
 import { getPlatformAdapter } from '@/lib/platform';
 import {
   createInstanceId,
@@ -38,8 +37,6 @@ interface IncomingInstance {
   platform?: unknown;
   baseUrl?: unknown;
   token?: unknown;
-  /** 是否保留已有 token（编辑时不重填 token 时为 true） */
-  keepToken?: unknown;
   excludedRepos?: unknown;
 }
 
@@ -130,7 +127,7 @@ export async function PUT(request: Request): Promise<Response> {
       instances,
     };
 
-    const saved = writeSettings(settings);
+    writeSettings(settings);
     invalidateProjectsCache();
     notifyAutoSyncSettingsChanged();
 

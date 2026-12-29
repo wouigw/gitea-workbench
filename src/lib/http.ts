@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { formatDateTime } from './format';
 import { ConfigError, GiteaError } from './gitea';
 import type { ApiErrorBody } from './types';
 
@@ -25,6 +26,19 @@ export function errorResponse(error: unknown): NextResponse<ApiErrorBody> {
 
   if (error instanceof GiteaError) {
     const target = error.instanceLabel ? `「${error.instanceLabel}」` : '平台实例';
+    if (error.code === 'GITEA_RATE_LIMIT' || error.status === 429) {
+      const resetHint = error.resetAt
+        ? `预计 ${formatDateTime(error.resetAt)} 后恢复。`
+        : '请稍后再试。';
+      return jsonNoStore<ApiErrorBody>(
+        {
+          error: `${target}触发 API 限流`,
+          detail: `请求频率超出平台限制，${resetHint}`,
+          code: 'GITEA_RATE_LIMIT',
+        },
+        { status: 429 },
+      );
+    }
     if (error.code === 'GITEA_AUTH' || error.status === 401 || error.status === 403) {
       return jsonNoStore<ApiErrorBody>(
         {

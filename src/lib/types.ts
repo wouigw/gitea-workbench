@@ -4,6 +4,29 @@ export type ProjectStatus = (typeof PROJECT_STATUSES)[number];
 
 export type ViewMode = 'board' | 'list';
 
+export type ProjectSortMode = 'recent' | 'name' | 'todo' | 'stars';
+
+export type TodoFilterMode = 'all' | 'incomplete' | 'completed' | 'none';
+
+export interface ProjectRefreshResponse {
+  project: Project;
+}
+
+export interface TestConnectionInput {
+  instanceId?: string;
+  platform: PlatformType;
+  baseUrl: string;
+  token?: string;
+}
+
+export interface TestConnectionResponse {
+  ok: true;
+  platform: PlatformType;
+  baseUrl: string;
+  username: string | null;
+  displayName: string | null;
+}
+
 export type TodoSource = 'TODO.md' | 'README.md';
 
 export interface TodoItem {

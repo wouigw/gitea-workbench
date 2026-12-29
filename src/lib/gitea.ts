@@ -25,6 +25,7 @@ export class GiteaError extends Error {
   readonly detail: string | null;
   readonly instanceLabel: string | null;
   readonly platform: PlatformType | null;
+  readonly resetAt: string | null;
 
   constructor(
     message: string,
@@ -34,6 +35,7 @@ export class GiteaError extends Error {
       detail?: string | null;
       instanceLabel?: string | null;
       platform?: PlatformType | null;
+      resetAt?: string | null;
     } = {},
   ) {
     super(message);
@@ -43,6 +45,7 @@ export class GiteaError extends Error {
     this.detail = options.detail ?? null;
     this.instanceLabel = options.instanceLabel ?? null;
     this.platform = options.platform ?? null;
+    this.resetAt = options.resetAt ?? null;
   }
 }
 
@@ -139,6 +142,33 @@ function formatTargetName(config: GiteaConfig): string {
   return config.label ? `${platformName}「${config.label}」` : platformName;
 }
 
+function parseRateLimitResetAt(headers: Headers): string | null {
+  const resetRaw = headers.get('x-ratelimit-reset');
+  if (resetRaw) {
+    const epochSeconds = Number.parseInt(resetRaw, 10);
+    if (Number.isFinite(epochSeconds) && epochSeconds > 0) {
+      return new Date(epochSeconds * 1000).toISOString();
+    }
+  }
+  const retryAfterRaw = headers.get('retry-after');
+  if (retryAfterRaw) {
+    const seconds = Number.parseInt(retryAfterRaw, 10);
+    if (Number.isFinite(seconds) && seconds > 0) {
+      return new Date(Date.now() + seconds * 1000).toISOString();
+    }
+  }
+  return null;
+}
+
+function isRateLimitedResponse(status: number, headers: Headers, message: string): boolean {
+  if (status === 429) return true;
+  if (status !== 403) return false;
+  const remaining = headers.get('x-ratelimit-remaining');
+  if (remaining !== null && remaining.trim() === '0') return true;
+  if (headers.get('retry-after')) return true;
+  return /rate limit/i.test(message);
+}
+
 /** 只读请求：工作台对远端仓库仅执行 GET，从不写入或修改任何仓库数据 */
 async function giteaRequest<T>(
   config: GiteaConfig,
@@ -200,8 +230,11 @@ async function giteaRequest<T>(
       // 错误响应不是 JSON 时保留状态码描述
     }
 
-    const code =
-      response.status === 401 || response.status === 403
+    const rateLimited = isRateLimitedResponse(response.status, response.headers, message);
+    const resetAt = rateLimited ? parseRateLimitResetAt(response.headers) : null;
+    const code = rateLimited
+      ? 'GITEA_RATE_LIMIT'
+      : response.status === 401 || response.status === 403
         ? 'GITEA_AUTH'
         : response.status === 404
           ? 'GITEA_NOT_FOUND'
@@ -213,6 +246,7 @@ async function giteaRequest<T>(
       detail: message,
       instanceLabel: config.label,
       platform: config.platform,
+      resetAt,
     });
   }
 
@@ -453,6 +487,119 @@ export async function fetchCommits(
   }
 
   return { commits, totalCount };
+}
+
+/** 读取当前令牌对应的用户信息，用于设置页「测试连接」（只读 GET /user） */
+export async function testConnection(
+  config: GiteaConfig,
+): Promise<{ username: string | null; displayName: string | null }> {
+  const { data } = await giteaRequest<{
+    login?: unknown;
+    username?: unknown;
+    name?: unknown;
+    full_name?: unknown;
+  }>(config, '/user');
+
+  const username =
+    typeof data?.login === 'string' && data.login.trim()
+      ? data.login.trim()
+      : typeof data?.username === 'string' && data.username.trim()
+        ? data.username.trim()
+        : null;
+  const displayName =
+    typeof data?.full_name === 'string' && data.full_name.trim()
+      ? data.full_name.trim()
+      : typeof data?.name === 'string' && data.name.trim()
+        ? data.name.trim()
+        : null;
+
+  return { username, displayName };
+}
+
+const IMAGE_MIME_BY_EXT: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  svg: 'image/svg+xml',
+  ico: 'image/x-icon',
+  bmp: 'image/bmp',
+  avif: 'image/avif',
+};
+
+const MAX_ASSET_BYTES = 5 * 1024 * 1024;
+
+function guessImageContentType(filePath: string, headerType: string | null): string | null {
+  const cleanHeader = headerType?.split(';')[0]?.trim().toLowerCase() ?? '';
+  if (cleanHeader.startsWith('image/')) return cleanHeader;
+  const ext = filePath.split('.').pop()?.toLowerCase() ?? '';
+  return IMAGE_MIME_BY_EXT[ext] ?? null;
+}
+
+/** 读取仓库图片等二进制资源（仅只读 GET，用于私有仓库 README 相对图片代理） */
+export async function getRawFileBytes(
+  config: GiteaConfig,
+  owner: string,
+  repo: string,
+  filePath: string,
+  ref?: string | null,
+): Promise<{ data: Buffer; contentType: string } | null> {
+  const encodedPath = filePath.split('/').map(seg).join('/');
+  const refQuery = ref?.trim() ? `?ref=${encodeURIComponent(ref.trim())}` : '';
+  try {
+    const { data } = await giteaRequest<GiteaContent & { download_url?: unknown }>(
+      config,
+      `/repos/${seg(owner)}/${seg(repo)}/contents/${encodedPath}${refQuery}`,
+    );
+
+    if (!data || Array.isArray(data)) return null;
+    if (data.type && data.type !== 'file') return null;
+
+    const contentType = guessImageContentType(filePath, null);
+    if (!contentType) return null;
+
+    if (typeof data.content === 'string' && data.content.length > 0) {
+      const encoding = (data.encoding ?? 'base64').toLowerCase();
+      if (encoding === 'base64') {
+        const buffer = Buffer.from(data.content.replace(/\s+/g, ''), 'base64');
+        if (buffer.byteLength > MAX_ASSET_BYTES) return null;
+        return { data: buffer, contentType };
+      }
+    }
+
+    // 大文件（如 GitHub 超过 1MB 的文件）contents API 不内联 content，通过 download_url 读取
+    const downloadUrl = typeof data.download_url === 'string' ? data.download_url.trim() : '';
+    if (!downloadUrl || !/^https?:\/\//i.test(downloadUrl)) return null;
+
+    const adapter = getPlatformAdapter(config.platform);
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    try {
+      const response = await fetch(downloadUrl, {
+        method: 'GET',
+        headers: {
+          Authorization: adapter.authHeader(config.token.trim()),
+          'User-Agent': 'gitea-workbench/1.0',
+        },
+        signal: controller.signal,
+        cache: 'no-store',
+      });
+      if (!response.ok) return null;
+      const mime = guessImageContentType(filePath, response.headers.get('content-type'));
+      if (!mime) return null;
+      const arrayBuffer = await response.arrayBuffer();
+      if (arrayBuffer.byteLength > MAX_ASSET_BYTES) return null;
+      return { data: Buffer.from(arrayBuffer), contentType: mime };
+    } finally {
+      clearTimeout(timeout);
+    }
+  } catch (error) {
+    if (error instanceof GiteaError && (error.status === 404 || error.status === 422)) {
+      return null;
+    }
+    throw error;
+  }
 }
 
 /** 读取仓库根目录文件并做 Base64 解码；文件不存在（404/422）返回 null */
