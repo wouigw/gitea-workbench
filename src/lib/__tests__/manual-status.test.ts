@@ -94,3 +94,25 @@ test('readManualStatuses：忽略非法状态值与非法键', () => {
     assert.deepEqual(readManualStatuses(), { 'gitea:alice/demo': 'active' });
   });
 });
+
+test('readManualStatuses：缓存感知外部文件变更与删除', () => {
+  withTempDataDir(() => {
+    setManualStatus('gitea', 'alice/demo', 'active');
+    assert.equal(getManualStatus('gitea', 'alice/demo'), 'active');
+
+    // 外部直接修改文件（不同内容长度）后可立即读到新值
+    const filePath = getManualStatusFilePath();
+    fs.writeFileSync(filePath, JSON.stringify({ 'gitea:alice/demo': 'done', 'github:alice/demo': 'idea' }), 'utf8');
+    assert.equal(getManualStatus('gitea', 'alice/demo'), 'done');
+    assert.equal(getManualStatus('github', 'alice/demo'), 'idea');
+
+    // 同毫秒等长替换（"done" -> "idea" 字节数相同）也能立即感知
+    fs.writeFileSync(filePath, JSON.stringify({ 'gitea:alice/demo': 'idea', 'github:alice/demo': 'done' }), 'utf8');
+    assert.equal(getManualStatus('gitea', 'alice/demo'), 'idea');
+    assert.equal(getManualStatus('github', 'alice/demo'), 'done');
+
+    // 文件被删除后缓存失效，回退空映射
+    fs.unlinkSync(filePath);
+    assert.deepEqual(readManualStatuses(), {});
+  });
+});

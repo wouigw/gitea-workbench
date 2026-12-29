@@ -1,6 +1,6 @@
 import type { CommitInfo, PlatformType, ResolvedInstance } from './types';
 import { parseTimestamp } from './format';
-import { getPlatformAdapter } from './platform';
+import { getPlatformAdapter, PLATFORM_LABELS } from './platform';
 
 export interface GiteaConfig {
   instanceId: string;
@@ -23,16 +23,26 @@ export class GiteaError extends Error {
   readonly status: number;
   readonly code: string;
   readonly detail: string | null;
+  readonly instanceLabel: string | null;
+  readonly platform: PlatformType | null;
 
   constructor(
     message: string,
-    options: { status?: number; code?: string; detail?: string | null } = {},
+    options: {
+      status?: number;
+      code?: string;
+      detail?: string | null;
+      instanceLabel?: string | null;
+      platform?: PlatformType | null;
+    } = {},
   ) {
     super(message);
     this.name = 'GiteaError';
     this.status = options.status ?? 0;
     this.code = options.code ?? 'GITEA_ERROR';
     this.detail = options.detail ?? null;
+    this.instanceLabel = options.instanceLabel ?? null;
+    this.platform = options.platform ?? null;
   }
 }
 
@@ -124,16 +134,24 @@ function extractGiteaErrorMessage(body: unknown): string | null {
   return parts.length > 0 ? parts.join('；') : null;
 }
 
+function formatTargetName(config: GiteaConfig): string {
+  const platformName = PLATFORM_LABELS[config.platform] ?? '平台';
+  return config.label ? `${platformName}「${config.label}」` : platformName;
+}
+
 /** 只读请求：工作台对远端仓库仅执行 GET，从不写入或修改任何仓库数据 */
 async function giteaRequest<T>(
   config: GiteaConfig,
   path: string,
 ): Promise<GiteaRequestResult<T>> {
   const adapter = getPlatformAdapter(config.platform);
+  const targetName = formatTargetName(config);
   if (!config.token.trim()) {
-    throw new GiteaError('未配置访问令牌，请在「设置 → 平台管理」中填写', {
+    throw new GiteaError(`${targetName} 未配置访问令牌，请在「设置 → 平台管理」中填写`, {
       code: 'GITEA_NO_TOKEN',
       detail: config.platform === 'github' ? 'GitHub 平台需要 Personal Access Token' : 'Gitea 平台需要访问令牌',
+      instanceLabel: config.label,
+      platform: config.platform,
     });
   }
   const url = `${adapter.apiRoot(config.baseUrl)}${path}`;
@@ -153,16 +171,20 @@ async function giteaRequest<T>(
     });
   } catch (error) {
     if (controller.signal.aborted) {
-      throw new GiteaError('请求 Gitea 超时', {
+      throw new GiteaError(`请求 ${targetName} 超时`, {
         code: 'GITEA_TIMEOUT',
         detail: `超过 ${REQUEST_TIMEOUT_MS / 1000} 秒未收到响应`,
+        instanceLabel: config.label,
+        platform: config.platform,
       });
     }
     const cause =
       error instanceof Error && error.cause instanceof Error ? error.cause.message : null;
-    throw new GiteaError('无法连接 Gitea 实例', {
+    throw new GiteaError(`无法连接 ${targetName}`, {
       code: 'GITEA_NETWORK',
       detail: cause,
+      instanceLabel: config.label,
+      platform: config.platform,
     });
   } finally {
     clearTimeout(timeout);
@@ -185,7 +207,13 @@ async function giteaRequest<T>(
           ? 'GITEA_NOT_FOUND'
           : 'GITEA_HTTP';
 
-    throw new GiteaError(message, { status: response.status, code, detail: message });
+    throw new GiteaError(message, {
+      status: response.status,
+      code,
+      detail: message,
+      instanceLabel: config.label,
+      platform: config.platform,
+    });
   }
 
   if (response.status === 204) {
@@ -201,9 +229,11 @@ async function giteaRequest<T>(
   try {
     data = JSON.parse(text) as T;
   } catch {
-    throw new GiteaError('Gitea 返回了无法解析的响应', {
+    throw new GiteaError(`${targetName} 返回了无法解析的响应`, {
       status: response.status,
       code: 'GITEA_BAD_RESPONSE',
+      instanceLabel: config.label,
+      platform: config.platform,
     });
   }
 
@@ -310,7 +340,11 @@ export async function getRepo(
     `/repos/${seg(owner)}/${seg(repo)}`,
   );
   if (!data || typeof data !== 'object') {
-    throw new GiteaError('Gitea 返回的仓库信息为空', { code: 'GITEA_BAD_RESPONSE' });
+    throw new GiteaError(`${formatTargetName(config)} 返回的仓库信息为空`, {
+      code: 'GITEA_BAD_RESPONSE',
+      instanceLabel: config.label,
+      platform: config.platform,
+    });
   }
   return data;
 }
@@ -377,7 +411,11 @@ export async function fetchCommits(
   );
 
   if (!Array.isArray(data)) {
-    throw new GiteaError('Gitea 返回的提交记录格式异常', { code: 'GITEA_BAD_RESPONSE' });
+    throw new GiteaError(`${formatTargetName(config)} 返回的提交记录格式异常`, {
+      code: 'GITEA_BAD_RESPONSE',
+      instanceLabel: config.label,
+      platform: config.platform,
+    });
   }
 
   const commits = data

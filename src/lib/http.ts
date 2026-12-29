@@ -24,10 +24,11 @@ export function errorResponse(error: unknown): NextResponse<ApiErrorBody> {
   }
 
   if (error instanceof GiteaError) {
+    const target = error.instanceLabel ? `「${error.instanceLabel}」` : '平台实例';
     if (error.code === 'GITEA_AUTH' || error.status === 401 || error.status === 403) {
       return jsonNoStore<ApiErrorBody>(
         {
-          error: '平台鉴权失败',
+          error: `${target}鉴权失败`,
           detail: '请检查该平台令牌是否有效，并确认令牌具备仓库读取权限（工作台对仓库只读）。',
           code: 'GITEA_AUTH',
         },
@@ -38,8 +39,8 @@ export function errorResponse(error: unknown): NextResponse<ApiErrorBody> {
     if (error.code === 'GITEA_NETWORK') {
       return jsonNoStore<ApiErrorBody>(
         {
-          error: '无法连接 Gitea 实例',
-          detail: `${error.detail ? `${error.detail}。` : ''}请确认 GITEA_URL 正确，且当前运行环境能够访问该地址。`,
+          error: `无法连接${target}`,
+          detail: `${error.detail ? `${error.detail}。` : ''}请确认平台地址正确，且当前运行环境能够访问该地址。`,
           code: 'GITEA_NETWORK',
         },
         { status: 502 },
@@ -49,8 +50,8 @@ export function errorResponse(error: unknown): NextResponse<ApiErrorBody> {
     if (error.code === 'GITEA_TIMEOUT') {
       return jsonNoStore<ApiErrorBody>(
         {
-          error: 'Gitea 响应超时',
-          detail: '请检查 Gitea 服务状态或网络连通性后重试。',
+          error: `${target}响应超时`,
+          detail: '请检查平台服务状态或网络连通性后重试。',
           code: 'GITEA_TIMEOUT',
         },
         { status: 504 },
@@ -60,9 +61,9 @@ export function errorResponse(error: unknown): NextResponse<ApiErrorBody> {
     if (error.status === 404) {
       return jsonNoStore<ApiErrorBody>(
         {
-          error: 'Gitea 资源不存在',
+          error: `${target}资源不存在`,
           detail:
-            '请确认仓库仍然存在，并检查 GITEA_URL 是否填写为实例根地址（例如 http://gitea.example.com，不要包含 /用户名）。',
+            '请确认仓库仍然存在，并检查实例地址是否填写正确（Gitea 需填写实例根地址，不要包含 /用户名）。',
           code: 'GITEA_NOT_FOUND',
         },
         { status: 404 },
@@ -72,7 +73,7 @@ export function errorResponse(error: unknown): NextResponse<ApiErrorBody> {
     if (error.status === 400 || error.status === 422) {
       return jsonNoStore<ApiErrorBody>(
         {
-          error: 'Gitea 拒绝了请求',
+          error: `${target}拒绝了请求`,
           detail: error.message,
           code: 'GITEA_REJECTED',
         },
@@ -82,7 +83,7 @@ export function errorResponse(error: unknown): NextResponse<ApiErrorBody> {
 
     return jsonNoStore<ApiErrorBody>(
       {
-        error: 'Gitea 请求失败',
+        error: `${target}请求失败`,
         detail: error.message,
         code: 'GITEA_ERROR',
       },

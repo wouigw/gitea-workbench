@@ -1,14 +1,5 @@
 'use client';
 
-import {
-  FolderGit2,
-  LoaderCircle,
-  RefreshCw,
-  RotateCcw,
-  SearchX,
-  Terminal,
-  TriangleAlert,
-} from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppHeader } from '@/components/app-header';
 import { KanbanBoard } from '@/components/kanban-board';
@@ -18,6 +9,14 @@ import { ProjectDrawer } from '@/components/project-drawer';
 import { SettingsView } from '@/components/settings-view';
 import { Toaster, type ToastItem, type ToastTone } from '@/components/toaster';
 import { Toolbar } from '@/components/toolbar';
+import {
+  DashboardSkeleton,
+  EmptyRepos,
+  ErrorState,
+  InitialSyncBanner,
+  NoMatches,
+  type ErrorInfo,
+} from '@/components/workbench-states';
 import { useNow } from '@/hooks/use-now';
 import {
   describeError,
@@ -28,7 +27,6 @@ import {
   toErrorInfo,
   updateProjectStatus,
 } from '@/lib/client-api';
-import { cn } from '@/lib/cn';
 import { groupProjects, type RepoGroup } from '@/lib/project-groups';
 import { computeProjectsSignature } from '@/lib/project-signature';
 import { STATUS_META, applyStatusChange, isProjectStatus } from '@/lib/status';
@@ -38,6 +36,7 @@ import type {
   ProjectStatus,
   SettingsPayload,
   SettingsSaveInput,
+  SyncInstanceError,
   ViewMode,
 } from '@/lib/types';
 
@@ -55,252 +54,23 @@ function readHiddenStatuses(): ProjectStatus[] {
   }
 }
 
-interface ErrorInfo {
-  message: string;
-  detail: string | null;
-  code: string | null;
+function formatSyncErrorsSummary(errors: SyncInstanceError[]): string {
+  return errors.map((item) => `「${item.instanceLabel}」${item.message}`).join('；');
 }
 
-/* -------------------------------------------------------------------------- */
-/* 加载骨架                                                                    */
-/* -------------------------------------------------------------------------- */
-
-function DashboardSkeleton() {
-  return (
-    <main
-      className="mx-auto w-full max-w-[1600px] flex-1 px-4 pb-16 pt-7 sm:px-6 sm:pt-9 lg:px-8"
-      aria-busy="true"
-      aria-label="正在加载项目数据"
-    >
-      <div>
-        <div className="skeleton h-2.5 w-20" />
-        <div className="skeleton mt-4 h-8 w-44" />
-        <div className="skeleton mt-3.5 h-3.5 w-72 max-w-full" />
-      </div>
-
-      <div className="mt-7 grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
-        {[0, 1, 2, 3].map((item) => (
-          <div key={item} className="rounded-xl border border-border bg-surface p-4 sm:p-5">
-            <div className="flex items-start justify-between">
-              <div>
-                <div className="skeleton h-2.5 w-16" />
-                <div className="skeleton mt-3 h-3 w-14" />
-              </div>
-              <div className="skeleton h-8 w-8 rounded-lg" />
-            </div>
-            <div className="skeleton mt-5 h-8 w-12" />
-            <div className="skeleton mt-3 h-3 w-28" />
-          </div>
-        ))}
-      </div>
-
-      <div className="mt-8 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex flex-col gap-3 sm:flex-row">
-          <div className="skeleton h-10 w-full rounded-xl sm:w-[260px]" />
-          <div className="skeleton h-10 w-full rounded-xl sm:w-[360px]" />
-        </div>
-        <div className="skeleton h-10 w-40 rounded-xl" />
-      </div>
-
-      <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {[0, 1, 2, 3].map((column) => (
-          <div
-            key={column}
-            className="rounded-2xl border border-border/75 bg-surface/55 p-2.5"
-          >
-            <div className="flex items-center justify-between px-1.5 py-2">
-              <div className="skeleton h-3 w-20" />
-              <div className="skeleton h-5 w-6" />
-            </div>
-            <div className="mt-2 space-y-2.5">
-              <div className="rounded-xl border border-border bg-surface-2 p-3.5">
-                <div className="skeleton h-4 w-2/3" />
-                <div className="skeleton mt-3 h-3 w-full" />
-                <div className="skeleton mt-2 h-3 w-4/5" />
-                <div className="mt-4 flex justify-between">
-                  <div className="skeleton h-3 w-20" />
-                  <div className="skeleton h-3 w-12" />
-                </div>
-              </div>
-              {column < 2 && (
-                <div className="rounded-xl border border-border bg-surface-2 p-3.5">
-                  <div className="skeleton h-4 w-1/2" />
-                  <div className="skeleton mt-3 h-3 w-full" />
-                  <div className="skeleton mt-2 h-3 w-3/4" />
-                  <div className="mt-4 flex justify-between">
-                    <div className="skeleton h-3 w-20" />
-                    <div className="skeleton h-3 w-12" />
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-        ))}
-      </div>
-    </main>
-  );
-}
-
-/* -------------------------------------------------------------------------- */
-/* 错误态                                                                      */
-/* -------------------------------------------------------------------------- */
-
-function ErrorState({ error, onRetry }: { error: ErrorInfo; onRetry: () => void }) {
-  const notConfigured = error.code === 'NOT_CONFIGURED';
-  const title =
-    error.code === 'NOT_CONFIGURED'
-      ? '还差一步：配置 Gitea 连接'
-      : error.code === 'GITEA_AUTH'
-        ? '平台鉴权失败'
-        : error.code === 'GITEA_NETWORK'
-          ? '无法连接 Gitea 实例'
-          : error.code === 'GITEA_TIMEOUT'
-            ? 'Gitea 响应超时'
-            : error.code === 'GITEA_NOT_FOUND'
-              ? 'Gitea 接口返回 404'
-              : error.message || '暂时无法读取 Gitea 数据';
-
-  return (
-    <main className="mx-auto flex w-full max-w-2xl flex-1 items-start justify-center px-4 py-12 sm:px-6 sm:py-20">
-      <div className="w-full animate-rise-in rounded-2xl border border-border bg-surface p-6 text-center shadow-card sm:p-8">
-        <div
-          className={cn(
-            'mx-auto flex h-11 w-11 items-center justify-center rounded-xl border',
-            notConfigured
-              ? 'border-accent/25 bg-accent/10 text-accent'
-              : 'border-warning/25 bg-warning/10 text-warning',
-          )}
-        >
-          {notConfigured ? (
-            <Terminal className="h-5 w-5" strokeWidth={1.9} aria-hidden />
-          ) : (
-            <TriangleAlert className="h-5 w-5" strokeWidth={1.9} aria-hidden />
-          )}
-        </div>
-
-        <h1 className="mt-4 text-[20px] font-semibold tracking-[-0.025em] text-text sm:text-[22px]">
-          {title}
-        </h1>
-        <p className="mx-auto mt-2.5 max-w-md text-[13px] leading-6 text-muted">
-          {error.detail ||
-            (notConfigured
-              ? '请在项目根目录创建 .env 并填写 Gitea 连接信息。'
-              : '请检查 Gitea 服务状态与网络连通性后重试。')}
-        </p>
-
-        {notConfigured && (
-          <>
-            <div className="mt-5 overflow-hidden rounded-xl border border-border bg-bg text-left">
-              <div className="flex items-center gap-2 border-b border-border px-3.5 py-2.5">
-                <span className="eyebrow">.env</span>
-                <span className="text-[11px] text-faint">最小配置</span>
-              </div>
-              <pre className="overflow-x-auto px-4 py-3.5 font-mono text-[11.5px] leading-6 text-muted">
-                <code>
-                  {'GITEA_URL=http://gitea.example.com\nGITEA_TOKEN=your_personal_access_token\nCACHE_TTL_SECONDS=300'}
-                </code>
-              </pre>
-            </div>
-            <p className="mt-3 text-left text-[11.5px] leading-5 text-faint">
-              将 <span className="font-mono text-muted">.env.example</span> 复制为{' '}
-              <span className="font-mono text-muted">.env</span> 并填写后重启服务。注意{' '}
-              <span className="font-mono text-muted">GITEA_URL</span> 应填实例根地址，不要带
-              /用户名；Docker 部署请重新执行{' '}
-              <span className="font-mono text-muted">docker compose up -d</span>。
-            </p>
-          </>
-        )}
-
-        {error.code === 'GITEA_AUTH' && (
-          <p className="mx-auto mt-4 max-w-md rounded-lg border border-border bg-surface-2 px-3 py-2.5 text-left text-[11.5px] leading-5 text-faint">
-            请确认令牌未过期，并具备仓库读取权限（工作台对仓库只读，不需要写权限）；建议同时勾选 user 读取权限。
-          </p>
-        )}
-
-        {error.code === 'GITEA_NOT_FOUND' && (
-          <p className="mx-auto mt-4 max-w-md rounded-lg border border-border bg-surface-2 px-3 py-2.5 text-left text-[11.5px] leading-5 text-faint">
-            常见原因：GITEA_URL 填成了个人主页地址。个人主页为{' '}
-            <span className="font-mono text-muted">http://host:port/用户名</span> 时，
-            GITEA_URL 应填写 <span className="font-mono text-muted">http://host:port</span>。
-          </p>
-        )}
-
-        <button
-          type="button"
-          onClick={onRetry}
-          className="mt-6 inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-accent px-4 text-[13px] font-semibold text-accent-fg transition-[filter,transform] hover:brightness-105 active:scale-[0.98]"
-        >
-          <RefreshCw className="h-3.5 w-3.5" strokeWidth={2.2} aria-hidden />
-          重新加载
-        </button>
-      </div>
-    </main>
-  );
-}
-
-/* -------------------------------------------------------------------------- */
-/* 空状态                                                                      */
-/* -------------------------------------------------------------------------- */
-
-function EmptyRepos({ onSync, syncing }: { onSync: () => void; syncing: boolean }) {
-  return (
-    <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-surface/45 px-5 py-16 text-center">
-      <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-border bg-surface text-faint">
-        <FolderGit2 className="h-5 w-5" strokeWidth={1.8} aria-hidden />
-      </div>
-      <h2 className="mt-4 text-[16px] font-semibold tracking-[-0.015em] text-text">
-        Gitea 中还没有仓库
-      </h2>
-      <p className="mt-2 max-w-sm text-[12.5px] leading-6 text-muted">
-        在 Gitea 创建第一个仓库并完成首次提交后，点击「强制同步」即可在这里看到它。
-      </p>
-      <button
-        type="button"
-        onClick={onSync}
-        disabled={syncing}
-        className="mt-5 inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-surface px-3.5 text-[12.5px] font-medium text-text transition-colors hover:border-border-strong disabled:cursor-wait disabled:opacity-60"
-      >
-        <RefreshCw className={cn('h-3.5 w-3.5', syncing && 'animate-spin')} strokeWidth={2} aria-hidden />
-        {syncing ? '同步中…' : '强制同步'}
-      </button>
-    </div>
-  );
-}
-
-function InitialSyncBanner() {
-  return (
-    <div className="flex flex-col items-center justify-center rounded-2xl border border-border bg-surface/60 px-5 py-14 text-center">
-      <LoaderCircle className="h-6 w-6 animate-spin text-accent" strokeWidth={2} aria-hidden />
-      <h2 className="mt-3 text-[15px] font-semibold text-text">服务端正在后台同步仓库数据</h2>
-      <p className="mt-1.5 max-w-sm text-[12.5px] leading-6 text-muted">
-        无需刷新或停留在加载页，同步完成后将自动展示最新内容并给出小提示。
-      </p>
-    </div>
-  );
-}
-
-function NoMatches({ onReset }: { onReset: () => void }) {
-  return (
-    <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-surface/45 px-5 py-16 text-center">
-      <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-border bg-surface text-faint">
-        <SearchX className="h-5 w-5" strokeWidth={1.8} aria-hidden />
-      </div>
-      <h2 className="mt-4 text-[16px] font-semibold tracking-[-0.015em] text-text">
-        没有匹配的项目
-      </h2>
-      <p className="mt-2 max-w-sm text-[12.5px] leading-6 text-muted">
-        试试更换搜索关键词，或清除当前的筛选条件。
-      </p>
-      <button
-        type="button"
-        onClick={onReset}
-        className="mt-5 inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-surface px-3.5 text-[12.5px] font-medium text-text transition-colors hover:border-border-strong"
-      >
-        <RotateCcw className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
-        清除搜索与筛选
-      </button>
-    </div>
-  );
+function syncErrorsToErrorInfo(errors: SyncInstanceError[]): ErrorInfo {
+  if (errors.length === 1) {
+    return {
+      message: `「${errors[0].instanceLabel}」同步失败`,
+      detail: errors[0].message,
+      code: null,
+    };
+  }
+  return {
+    message: `${errors.length} 个平台实例同步失败`,
+    detail: formatSyncErrorsSummary(errors),
+    code: null,
+  };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -381,9 +151,13 @@ export function Workbench() {
     setActiveInstanceId(nextId);
   }
 
-  function cacheProjects(id: string | null, payload: ProjectsPayload) {
-    projectsCacheRef.current.set(id ?? '__all__', payload);
-  }
+  const applyErrorFromPayload = useCallback((payload: ProjectsPayload) => {
+    if (payload.projects.length === 0 && !payload.initializing && payload.syncErrors?.length) {
+      setError(syncErrorsToErrorInfo(payload.syncErrors));
+    } else {
+      setError(null);
+    }
+  }, []);
 
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const toastIdRef = useRef(0);
@@ -452,6 +226,7 @@ export function Workbench() {
               updateServerSyncing(Boolean(next.syncing));
               if (!next.initializing) {
                 applyProjectsState(next.projects, next.syncedAt, defaultId, next);
+                applyErrorFromPayload(next);
               }
             })
             .catch(() => {});
@@ -470,7 +245,7 @@ export function Workbench() {
         activeInstanceIdRef.current,
         payload,
       );
-      setError(null);
+      applyErrorFromPayload(payload);
       if (payload.needsSetup) setSettingsOpen(true);
     } catch (caught) {
       if (isCancelled?.()) return;
@@ -478,7 +253,7 @@ export function Workbench() {
     } finally {
       if (!isCancelled?.()) setInitialLoading(false);
     }
-  }, [applyProjectsState, updateServerSyncing]);
+  }, [applyErrorFromPayload, applyProjectsState, updateServerSyncing]);
 
   useEffect(() => {
     let cancelled = false;
@@ -543,9 +318,16 @@ export function Workbench() {
       if (activeInstanceIdRef.current !== targetId) return;
       applyProjectsState(payload.projects, payload.syncedAt, targetId, payload);
       updateServerSyncing(Boolean(payload.syncing));
-      setError(null);
+      applyErrorFromPayload(payload);
       setInitialLoading(false);
-      pushToast('success', `同步完成，共 ${payload.projects.length} 个仓库。`);
+      if (payload.syncErrors?.length) {
+        pushToast(
+          'error',
+          `已同步 ${payload.projects.length} 个仓库，部分平台失败：${formatSyncErrorsSummary(payload.syncErrors)}`,
+        );
+      } else {
+        pushToast('success', `同步完成，共 ${payload.projects.length} 个仓库。`);
+      }
     } catch (caught) {
       const info = toErrorInfo(caught);
       if (projects.length === 0) setError(info);
@@ -564,11 +346,11 @@ export function Workbench() {
       updateServerSyncing(Boolean(payload.syncing));
       if (activeInstanceIdRef.current !== targetId || payload.initializing) return;
       applyProjectsState(payload.projects, payload.syncedAt, targetId, payload);
-      setError(null);
+      applyErrorFromPayload(payload);
     } catch {
       // 拉取失败不影响设置页本身，稍后用户可手动刷新
     }
-  }, [applyProjectsState, updateServerSyncing]);
+  }, [applyErrorFromPayload, applyProjectsState, updateServerSyncing]);
 
   const loadSettings = useCallback(async () => {
     try {
@@ -613,9 +395,11 @@ export function Workbench() {
         const nextSignature = computeProjectsSignature(payload.projects);
         if (nextSignature !== projectsSignatureRef.current) {
           applyProjectsState(payload.projects, payload.syncedAt, targetId, payload);
-          setError(null);
+          applyErrorFromPayload(payload);
           setInitialLoading(false);
           pushToast('info', '后台数据已同步，页面内容已更新。');
+        } else if (payload.projects.length === 0 && payload.syncErrors?.length) {
+          setError(syncErrorsToErrorInfo(payload.syncErrors));
         } else if (payload.syncedAt) {
           // 内容未变化：不替换 projects 引用（不触发列表重绘），仅静默刷新 Last Sync 时间
           setSyncedAt(payload.syncedAt);
@@ -633,7 +417,7 @@ export function Workbench() {
       cancelled = true;
       if (timer !== null) window.clearTimeout(timer);
     };
-  }, [activeInstanceId, applyProjectsState, pushToast, updateServerSyncing]);
+  }, [activeInstanceId, applyErrorFromPayload, applyProjectsState, pushToast, updateServerSyncing]);
 
   async function handleSaveSettings(settings: SettingsSaveInput): Promise<boolean> {
     setSettingsSaving(true);
@@ -658,7 +442,7 @@ export function Workbench() {
             nextInstanceId,
             projectsPayload,
           );
-          setError(null);
+          applyErrorFromPayload(projectsPayload);
           pushToast('success', '设置已保存。');
         }
       } catch {
@@ -680,7 +464,7 @@ export function Workbench() {
     const cached = projectsCacheRef.current.get(nextId ?? '__all__');
     if (cached) {
       applyProjectsState(cached.projects, cached.syncedAt, nextId, cached);
-      setError(null);
+      applyErrorFromPayload(cached);
       setInitialLoading(false);
       return;
     }
@@ -692,7 +476,7 @@ export function Workbench() {
       if (activeInstanceIdRef.current !== nextId) return;
       updateServerSyncing(Boolean(payload.syncing));
       applyProjectsState(payload.projects, payload.syncedAt, nextId, payload);
-      setError(null);
+      applyErrorFromPayload(payload);
     } catch (caught) {
       if (activeInstanceIdRef.current !== nextId) return;
       setError(toErrorInfo(caught));

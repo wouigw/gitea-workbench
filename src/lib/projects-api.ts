@@ -2,7 +2,7 @@ import { ensureAutoSyncScheduler } from './auto-sync';
 import { configFromInstance } from './gitea';
 import { resolveInstances, resolveInstanceOrDefault } from './settings';
 import { forceSync, getProjectsNonBlocking } from './workbench-service';
-import type { ProjectsPayload } from './types';
+import type { ProjectsPayload, SyncInstanceError } from './types';
 
 function emptyPayload(): ProjectsPayload {
   return {
@@ -15,7 +15,10 @@ function emptyPayload(): ProjectsPayload {
   };
 }
 
-function mergePayloads(payloads: ProjectsPayload[]): ProjectsPayload {
+function mergePayloads(
+  payloads: ProjectsPayload[],
+  extraErrors: SyncInstanceError[] = [],
+): ProjectsPayload {
   if (payloads.length === 0) return emptyPayload();
   const projects = payloads.flatMap((item) => item.projects);
   const syncedAt = payloads
@@ -25,6 +28,10 @@ function mergePayloads(payloads: ProjectsPayload[]): ProjectsPayload {
   const expiresAt = payloads
     .map((item) => item.cache.expiresAt)
     .sort((a, b) => (a < b ? -1 : 1))[0];
+  const syncErrors = [
+    ...payloads.flatMap((item) => item.syncErrors ?? []),
+    ...extraErrors,
+  ];
   return {
     projects,
     syncedAt,
@@ -36,6 +43,7 @@ function mergePayloads(payloads: ProjectsPayload[]): ProjectsPayload {
     syncing: payloads.some((item) => item.syncing),
     // 仅在尚无任何可展示数据且后台仍在首次同步时标记 initializing
     initializing: projects.length === 0 && payloads.some((item) => item.initializing),
+    ...(syncErrors.length > 0 ? { syncErrors } : {}),
   };
 }
 
@@ -65,7 +73,10 @@ export function getProjectsForRequest(instanceId?: string | null): Promise<Proje
   return Promise.resolve(mergePayloads(payloads));
 }
 
-/** 强制同步（共享在途任务，不重复拉取）；instanceId 省略时同步所有实例 */
+/**
+ * 强制同步（共享在途任务，不重复拉取）；instanceId 省略时同步所有实例。
+ * 多实例并发同步采用容错模式：单个实例失败不会丢弃其他成功实例的数据，失败明细通过 syncErrors 透出。
+ */
 export async function forceSyncForRequest(instanceId?: string | null): Promise<ProjectsPayload> {
   ensureAutoSyncScheduler();
 
@@ -81,10 +92,33 @@ export async function forceSyncForRequest(instanceId?: string | null): Promise<P
 
   if (targets.length === 0) return emptyPayload();
 
-  const payloads = await Promise.all(
+  const settled = await Promise.allSettled(
     targets.map((instance) => forceSync(configFromInstance(instance), { fullRefresh: true })),
   );
-  return mergePayloads(payloads);
+
+  const succeeded: ProjectsPayload[] = [];
+  const failedErrors: SyncInstanceError[] = [];
+  let firstRejected: unknown = null;
+
+  settled.forEach((result, index) => {
+    const instance = targets[index];
+    if (result.status === 'fulfilled') {
+      succeeded.push(result.value);
+    } else {
+      if (firstRejected === null) firstRejected = result.reason;
+      failedErrors.push({
+        instanceId: instance.id,
+        instanceLabel: instance.label,
+        message: result.reason instanceof Error ? result.reason.message : String(result.reason),
+      });
+    }
+  });
+
+  if (succeeded.length === 0) {
+    throw firstRejected ?? new Error('所有平台实例同步失败');
+  }
+
+  return mergePayloads(succeeded, failedErrors);
 }
 
 export { resolveInstanceOrDefault };

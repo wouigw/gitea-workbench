@@ -83,6 +83,12 @@ export interface Project {
   warning: string | null;
 }
 
+export interface SyncInstanceError {
+  instanceId: string;
+  instanceLabel: string;
+  message: string;
+}
+
 export interface ProjectsPayload {
   projects: Project[];
   /** 最近一次完整同步完成的时间（ISO 8601） */
@@ -93,12 +99,14 @@ export interface ProjectsPayload {
     /** 本次响应是否直接来自内存缓存 */
     hit: boolean;
   };
-  /** 尚未配置任何可用 Gitea 实例时为真，前端应引导进入设置 */
+  /** 尚未配置任何可用实例时为真，前端应引导进入设置 */
   needsSetup?: boolean;
   /** 服务端当前是否有后台同步任务在进行中 */
   syncing?: boolean;
   /** 服务端尚无任何快照、正在后台执行首次同步（此时 projects 为空，前端不应误判为空仓库） */
   initializing?: boolean;
+  /** 部分或全部实例同步失败时的错误明细（多实例容错透出） */
+  syncErrors?: SyncInstanceError[];
 }
 
 export interface StatusUpdateResponse {

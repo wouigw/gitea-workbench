@@ -1,6 +1,6 @@
 import { errorResponse, jsonNoStore } from '@/lib/http';
 import { configFromInstance } from '@/lib/gitea';
-import { resolveInstanceOrDefault } from '@/lib/settings';
+import { resolveInstanceById, resolveInstanceOrDefault } from '@/lib/settings';
 import { isProjectStatus } from '@/lib/status';
 import type { ApiErrorBody, ProjectStatus, StatusUpdateResponse } from '@/lib/types';
 import { updateProjectStatus } from '@/lib/workbench-service';
@@ -65,14 +65,18 @@ export async function PATCH(
       );
     }
 
-    const bodyInstanceId = (body as { instanceId?: unknown }).instanceId;
-    const instance = resolveInstanceOrDefault(
-      typeof bodyInstanceId === 'string' ? bodyInstanceId : null,
-    );
+    const rawInstanceId = (body as { instanceId?: unknown }).instanceId;
+    const explicitInstanceId =
+      typeof rawInstanceId === 'string' && rawInstanceId.trim() ? rawInstanceId.trim() : null;
+    const instance = explicitInstanceId
+      ? resolveInstanceById(explicitInstanceId)
+      : resolveInstanceOrDefault(null);
     if (!instance) {
       return jsonNoStore<ApiErrorBody>(
-        { error: '尚未配置任何 Gitea/GitHub 实例', code: 'NOT_CONFIGURED' },
-        { status: 503 },
+        explicitInstanceId
+          ? { error: '指定的平台实例不存在', code: 'INSTANCE_NOT_FOUND' }
+          : { error: '尚未配置任何 Gitea/GitHub 实例', code: 'NOT_CONFIGURED' },
+        { status: explicitInstanceId ? 404 : 503 },
       );
     }
 

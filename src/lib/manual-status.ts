@@ -3,6 +3,14 @@ import path from 'node:path';
 import { isProjectStatus } from './status';
 import type { ProjectStatus } from './types';
 
+interface ManualStatusCache {
+  filePath: string;
+  raw: string;
+  data: Record<string, ProjectStatus>;
+}
+
+let cache: ManualStatusCache | null = null;
+
 /** 手动状态持久化文件：与 settings.json 同目录，仅保存在工作台服务器 */
 export function getManualStatusFilePath(): string {
   const dir = process.env.WORKBENCH_DATA_DIR?.trim() || path.join(process.cwd(), 'data');
@@ -14,18 +22,27 @@ export function manualStatusKey(instanceId: string, fullName: string): string {
   return `${instanceId.trim()}:${fullName.trim().toLowerCase()}`;
 }
 
-/** 读取全部手动状态；文件不存在或损坏时回退为空对象，不抛错 */
+/** 读取全部手动状态；缓存原文以避免重复 JSON 解析并免疫同毫秒等长修改，文件不存在或损坏时回退为空对象，不抛错 */
 export function readManualStatuses(): Record<string, ProjectStatus> {
+  const filePath = getManualStatusFilePath();
   try {
-    const text = fs.readFileSync(getManualStatusFilePath(), 'utf8');
+    const text = fs.readFileSync(filePath, 'utf8');
+    if (cache && cache.filePath === filePath && cache.raw === text) {
+      return { ...cache.data };
+    }
     const parsed: unknown = JSON.parse(text);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      cache = { filePath, raw: text, data: {} };
+      return {};
+    }
     const result: Record<string, ProjectStatus> = {};
     for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
       if (key && isProjectStatus(value)) result[key] = value;
     }
-    return result;
+    cache = { filePath, raw: text, data: result };
+    return { ...result };
   } catch {
+    if (cache?.filePath === filePath) cache = null;
     return {};
   }
 }
@@ -49,7 +66,11 @@ export function setManualStatus(
   const filePath = getManualStatusFilePath();
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   const tempPath = `${filePath}.${process.pid}.${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}.tmp`;
-  fs.writeFileSync(tempPath, `${JSON.stringify(current, null, 2)}\n`, 'utf8');
+  const serialized = `${JSON.stringify(current, null, 2)}\n`;
+  fs.writeFileSync(tempPath, serialized, 'utf8');
   fs.renameSync(tempPath, filePath);
+
+  cache = { filePath, raw: serialized, data: { ...current } };
+
   return current;
 }

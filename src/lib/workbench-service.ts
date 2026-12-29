@@ -9,7 +9,7 @@ import {
   type GiteaConfig,
   type GiteaRepository,
 } from './gitea';
-import { getManualStatus, setManualStatus } from './manual-status';
+import { manualStatusKey, readManualStatuses, setManualStatus } from './manual-status';
 import { applyStatusChange, computeAutoStatus } from './status';
 import { extractReadmeTitle } from './readme-title';
 import { generateProjectSummary } from './summary-template';
@@ -25,6 +25,8 @@ import type {
 } from './types';
 
 const COMMIT_DISPLAY_LIMIT = 10;
+/** 首次同步失败后的退避重试间隔（ms），避免前端轮询触发失败死循环 */
+const INITIAL_ERROR_RETRY_MS = 15_000;
 
 interface Snapshot {
   payload: ProjectsPayload;
@@ -185,6 +187,7 @@ function buildProjectFromRaw(
   config: GiteaConfig,
   raw: RepoRawData,
   nowMs: number,
+  manualStatuses: Record<string, ProjectStatus> = readManualStatuses(),
 ): Project {
   const { owner, name, fullName } = resolveIdentity(repo);
   const warnings = [...raw.warnings];
@@ -244,7 +247,7 @@ function buildProjectFromRaw(
   });
 
   // 手动标记仅保存在工作台服务器本地，不读取也不修改仓库 Topics
-  const manualStatus = getManualStatus(config.instanceId, fullName);
+  const manualStatus = manualStatuses[manualStatusKey(config.instanceId, fullName)] ?? null;
   const status: ProjectStatus = manualStatus ?? autoStatus;
 
   const summary = generateProjectSummary({
@@ -332,10 +335,10 @@ async function fetchAllProjects(
 
   if (fullRefresh) state.repoRaw.clear();
 
-  // 两层并发上限：最多同时处理 5 个仓库，且全局最多 5 个 Gitea 辅助请求在途
+  // 两层并发上限：最多同时处理 5 个仓库，且全局最多 5 个平台辅助请求在途
   const limiter = createLimiter(REPO_CONCURRENCY);
   const nextRaw = new Map<string, RepoRawData>();
-  const projects = await mapWithConcurrency(repos, REPO_CONCURRENCY, async (repo) => {
+  const entries = await mapWithConcurrency(repos, REPO_CONCURRENCY, async (repo) => {
     const key = resolveIdentity(repo).fullName.toLowerCase();
     const cached = state.repoRaw.get(key);
     let raw = cached && cached.signature === repoSignature(repo) ? cached : null;
@@ -347,9 +350,15 @@ async function fetchAllProjects(
     } else {
       nextRaw.set(key, raw);
     }
-    return buildProjectFromRaw(repo, config, raw, nowMs);
+    return { repo, raw };
   });
   state.repoRaw = nextRaw;
+
+  // 在全部网络请求完成后一次性读取最新手动状态，避免并发保存的标记被同步开始前的旧值覆盖
+  const manualStatuses = readManualStatuses();
+  const projects = entries.map(({ repo, raw }) =>
+    buildProjectFromRaw(repo, config, raw, nowMs, manualStatuses),
+  );
 
   projects.sort(compareProjects);
   return { projects, syncedAt: new Date().toISOString() };
@@ -402,24 +411,26 @@ export function getInstanceSyncStatus(instanceId: string): InstanceSyncStatus {
   };
 }
 
+function resetCacheState(state: CacheState): void {
+  state.version += 1;
+  state.snapshot = null;
+  state.inFlight = null;
+  state.lastError = null;
+  state.lastErrorAt = null;
+  state.repoRaw.clear();
+}
+
 /** 清空项目缓存（不传 instanceId 时清空全部实例） */
 export function invalidateProjectsCache(instanceId?: string): void {
   const map = globalForCache.__giteaWorkbenchCacheByInstance;
   if (!map) return;
   if (instanceId) {
     const state = map.get(instanceId);
-    if (state) {
-      state.version += 1;
-      state.snapshot = null;
-      state.inFlight = null;
-      state.repoRaw.clear();
-    }
+    if (state) resetCacheState(state);
     return;
   }
   for (const state of map.values()) {
-    state.version += 1;
-    state.snapshot = null;
-    state.inFlight = null;
+    resetCacheState(state);
   }
 }
 
@@ -520,6 +531,9 @@ export async function getProjects(config: GiteaConfig): Promise<ProjectsPayload>
 export function getProjectsNonBlocking(config: GiteaConfig): ProjectsPayload {
   const state = getCacheState(config.instanceId);
   const nowMs = Date.now();
+  const syncErrors = state.lastError
+    ? [{ instanceId: config.instanceId, instanceLabel: config.label, message: state.lastError }]
+    : undefined;
 
   if (state.snapshot) {
     if (state.snapshot.expiresAtMs <= nowMs && !state.inFlight) {
@@ -530,13 +544,23 @@ export function getProjectsNonBlocking(config: GiteaConfig): ProjectsPayload {
       ...payload,
       syncing: state.inFlight !== null,
       cache: { ...payload.cache, hit: true },
+      ...(syncErrors ? { syncErrors } : {}),
     };
   }
 
-  if (!state.inFlight) {
+  // 首次同步失败后进入退避窗口，不立即重复触发请求，并透出错误信息供界面展示
+  const lastErrorMs = state.lastErrorAt ? Date.parse(state.lastErrorAt) : Number.NaN;
+  const inErrorBackoff =
+    !state.inFlight &&
+    Boolean(state.lastError) &&
+    Number.isFinite(lastErrorMs) &&
+    nowMs - lastErrorMs < INITIAL_ERROR_RETRY_MS;
+
+  if (!state.inFlight && !inErrorBackoff) {
     void startFetchProjects(config, state).catch(() => {});
   }
 
+  const isSyncing = state.inFlight !== null;
   return {
     projects: [],
     syncedAt: state.lastSyncAt ?? new Date(nowMs).toISOString(),
@@ -545,8 +569,9 @@ export function getProjectsNonBlocking(config: GiteaConfig): ProjectsPayload {
       expiresAt: new Date(nowMs + config.cacheTtlSeconds * 1000).toISOString(),
       hit: false,
     },
-    syncing: true,
-    initializing: true,
+    syncing: isSyncing,
+    initializing: isSyncing,
+    ...(syncErrors ? { syncErrors } : {}),
   };
 }
 
@@ -574,15 +599,13 @@ export async function updateProjectStatus(
   target: ProjectStatus | null,
 ): Promise<Project> {
   const state = getCacheState(config.instanceId);
-  const nowMs = Date.now();
   const fullNameLower = `${owner}/${repo}`.toLowerCase();
 
+  // SWR 模式下即便缓存已过期也仍在对外展示，直接复用现有快照基准并在保存后同步更新
   const cached =
-    state.snapshot && state.snapshot.expiresAtMs > nowMs
-      ? (state.snapshot.payload.projects.find(
-          (project) => project.fullName.toLowerCase() === fullNameLower,
-        ) ?? null)
-      : null;
+    state.snapshot?.payload.projects.find(
+      (project) => project.fullName.toLowerCase() === fullNameLower,
+    ) ?? null;
 
   // 先取到基准项目（缓存未命中时只读拉取单个仓库），再写本地标记
   const baseProject = cached ?? (await fetchSingleProject(config, owner, repo));
@@ -593,7 +616,7 @@ export async function updateProjectStatus(
   const updated: Project = applyStatusChange(baseProject, target);
 
   const snapshot = state.snapshot;
-  if (snapshot && snapshot.expiresAtMs > Date.now()) {
+  if (snapshot) {
     const exists = snapshot.payload.projects.some(
       (project) => project.fullName.toLowerCase() === fullNameLower,
     );

@@ -2,13 +2,13 @@
   "name": "gitea-workbench",
   "version": "1.0.17",
   "private": true,
-  "description": "Headless Git 个人控制台：自动同步本地 Gitea 仓库并生成项目近况看板",
+  "description": "本地部署的 Gitea / GitHub 个人项目工作台：多平台仓库聚合、自动状态判定与近况看板",
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test src/lib/__tests__/summary-template.test.ts src/lib/__tests__/status.test.ts src/lib/__tests__/todo.test.ts src/lib/__tests__/format.test.ts src/lib/__tests__/concurrency.test.ts src/lib/__tests__/repo-url.test.ts src/lib/__tests__/readme-title.test.ts src/lib/__tests__/settings.test.ts src/lib/__tests__/manual-status.test.ts src/lib/__tests__/theme.test.ts src/lib/__tests__/project-signature.test.ts src/lib/__tests__/auto-sync.test.ts src/lib/__tests__/project-groups.test.ts",
+    "test": "tsx --test src/lib/__tests__/summary-template.test.ts src/lib/__tests__/status.test.ts src/lib/__tests__/todo.test.ts src/lib/__tests__/format.test.ts src/lib/__tests__/concurrency.test.ts src/lib/__tests__/repo-url.test.ts src/lib/__tests__/readme-title.test.ts src/lib/__tests__/settings.test.ts src/lib/__tests__/manual-status.test.ts src/lib/__tests__/theme.test.ts src/lib/__tests__/project-signature.test.ts src/lib/__tests__/auto-sync.test.ts src/lib/__tests__/project-groups.test.ts src/lib/__tests__/http-error.test.ts src/lib/__tests__/workbench-sync.test.ts",
     "release:changelog": "node .github/scripts/changelog.mjs"
   },
   "dependencies": {
